@@ -10,6 +10,7 @@ BorderSurface {
   property color fillColor: Style.normalFillFor(Commons.Color.popups.text, Commons.Color.accent)
   property color borderTint: Commons.Color.popups.text
   property int padding: Style.space(10)
+  property alias spacing: inner.spacing
   default property alias content: inner.children
 
   color: fillColor

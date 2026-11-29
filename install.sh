@@ -54,16 +54,19 @@ if [[ -e "${TARGET_DIR}" || -L "${TARGET_DIR}" ]]; then
   rm -rf "${TARGET_DIR}"
 fi
 
-# Copy plugin files without symlinks or __pycache__ (required by omarchy plugin validate & hot-reload safety)
-mkdir -p "${TARGET_DIR}"
-cp -a "${REPO_DIR}/manifest.json" "${REPO_DIR}/README.md" "${REPO_DIR}/LICENSE" "${REPO_DIR}/install.sh" "${REPO_DIR}/uninstall.sh" "${TARGET_DIR}/"
-cp -a "${REPO_DIR}/src" "${REPO_DIR}/assets" "${REPO_DIR}/docs" "${TARGET_DIR}/"
+# Copy plugin files via staging dir without symlinks or __pycache__
+stage_dir="${PLUGINS_DIR}/.${PLUGIN_ID}.stage.$$"
+rm -rf "${stage_dir}"
+mkdir -p "${stage_dir}"
+cp -a "${REPO_DIR}/manifest.json" "${REPO_DIR}/README.md" "${REPO_DIR}/LICENSE" "${REPO_DIR}/install.sh" "${REPO_DIR}/uninstall.sh" "${stage_dir}/"
+cp -a "${REPO_DIR}/src" "${REPO_DIR}/assets" "${REPO_DIR}/docs" "${stage_dir}/"
 if [[ -d "${REPO_DIR}/.git" ]]; then
-  cp -a "${REPO_DIR}/.git" "${TARGET_DIR}/.git"
+  cp -a "${REPO_DIR}/.git" "${stage_dir}/.git"
 fi
-find "${TARGET_DIR}" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
+find "${stage_dir}" -type d -name "__pycache__" -exec rm -rf {} + 2>/dev/null || true
 
-omarchy plugin validate "${TARGET_DIR}"
+omarchy plugin validate "${stage_dir}"
+mv "${stage_dir}" "${TARGET_DIR}"
 omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 
 for _ in $(seq 1 30); do
