@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+PLUGIN_ID="community.tgeneration-tracker"
+PURGE_DATA=0
+
+while (( $# > 0 )); do
+  case "$1" in
+    --purge-data)
+      PURGE_DATA=1
+      shift
+      ;;
+    -h|--help)
+      cat <<USAGE
+Usage: ./uninstall.sh [--purge-data]
+
+Disables and removes ${PLUGIN_ID} from Omarchy Shell without damaging shell.json.
+Pass --purge-data to also delete local SQLite history and settings.
+USAGE
+      exit 0
+      ;;
+    *)
+      echo "Unknown option: $1" >&2
+      exit 1
+      ;;
+  esac
+done
+
+if command -v omarchy >/dev/null 2>&1; then
+  omarchy plugin disable "${PLUGIN_ID}" >/dev/null 2>&1 || true
+  if omarchy plugin list --json 2>/dev/null | jq -e --arg id "${PLUGIN_ID}" 'any(.[]; .id == $id)' >/dev/null 2>&1; then
+    omarchy plugin remove "${PLUGIN_ID}" --yes || true
+  fi
+fi
+
+rm -rf "${HOME}/.config/omarchy/plugins/${PLUGIN_ID}"
+omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
+
+if (( PURGE_DATA )); then
+  rm -rf "${HOME}/.config/tgeneration-tracker" "${HOME}/.local/share/tgeneration-tracker"
+  echo "Removed plugin and local tracker data."
+else
+  echo "Removed plugin ${PLUGIN_ID}. Local SQLite history preserved at ~/.local/share/tgeneration-tracker."
+fi
