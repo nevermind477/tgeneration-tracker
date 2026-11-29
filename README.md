@@ -13,12 +13,19 @@
 - **Win Streak и GitHub-style Activity Heatmap:** локальный часовой пояс, настраиваемые пороги интенсивности (по умолчанию `0 / 1 / 2-3 / 4-5 / 6+`), периоды `3 мес / 6 мес / 1 год / всё время`, подробности по клику на день, SQLite-дедупликация задач.
 - **Динамика прогресса:** графики баллов, места в рейтинге и решённых задач по дням на основе сохранённых снимков в SQLite.
 
+## Зависимости
+
+- **Omarchy 4.x** с Quickshell (Qt 6 / QML)
+- `python3` (только стандартная библиотека, без сторонних pip-пакетов)
+- `jq`, `git` (стандартные зависимости `omarchy plugin`)
+- `libnotify` (`notify-send`, опционально — для уведомлений о новых решённых задачах и изменении рейтинга)
+
 ## Быстрая установка через Omarchy Plugin Manager
 
 После публикации репозитория на GitHub:
 
 ```bash
-omarchy plugin add https://github.com/USERNAME/omarchy-tgeneration-tracker.git --enable
+omarchy plugin add https://github.com/nevermind477/omarchy-tgeneration-tracker.git --enable
 ```
 
 Или локально из клонированного репозитория:

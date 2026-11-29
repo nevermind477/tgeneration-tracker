@@ -145,49 +145,8 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
     slotSize: Style.bar.iconSlot
+    text: "T"
     tooltipText: root.computedTooltip
-
-    // Crisp theme-adaptive geometric icon (ascending progress bars + apex spark).
-    iconComponent: Component {
-      Item {
-        id: iconBox
-        width: 16
-        height: 16
-
-        readonly property color fg: root.bar ? root.bar.foreground : Commons.Color.foreground
-        readonly property color acc: Commons.Color.accent
-        readonly property bool loaded: root.opened || (service.studentFound && !service.offline)
-
-        // Three minimalist ascending rank bars
-        Rectangle {
-          x: 1
-          y: 9
-          width: 3
-          height: 6
-          radius: 1
-          color: iconBox.fg
-          opacity: service.studentFound ? 0.85 : 0.45
-        }
-        Rectangle {
-          x: 6
-          y: 5
-          width: 3
-          height: 10
-          radius: 1
-          color: iconBox.fg
-          opacity: service.studentFound ? 0.95 : 0.45
-        }
-        Rectangle {
-          x: 11
-          y: 2
-          width: 3
-          height: 13
-          radius: 1
-          color: service.streak && service.streak.current_streak > 0 ? iconBox.acc : iconBox.fg
-          opacity: service.studentFound ? 1.0 : 0.45
-        }
-      }
-    }
 
     onPressed: function(b) {
       if (b === Qt.MiddleButton) root.refresh()
