@@ -26,7 +26,7 @@ No `sudo` or `pkexec` is required.
 Через Omarchy Plugin Manager:
 
 ```bash
-omarchy plugin add https://github.com/nevermind477/omarchy-tgeneration-tracker.git --enable
+omarchy plugin add https://github.com/nevermind477/tgeneration-tracker.git --enable
 ```
 
 Локально из клонированного репозитория:

@@ -10,13 +10,13 @@
 ## Установка через GitHub
 
 ```bash
-omarchy plugin add https://github.com/nevermind477/omarchy-tgeneration-tracker.git --enable
+omarchy plugin add https://github.com/nevermind477/tgeneration-tracker.git --enable
 ```
 
 Или вручную в два шага:
 
 ```bash
-omarchy plugin add https://github.com/nevermind477/omarchy-tgeneration-tracker.git
+omarchy plugin add https://github.com/nevermind477/tgeneration-tracker.git
 omarchy plugin enable community.tgeneration-tracker --section right
 ```
 
