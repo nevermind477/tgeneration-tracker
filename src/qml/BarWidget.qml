@@ -145,8 +145,66 @@ BarWidget {
     anchors.fill: parent
     bar: root.bar
     slotSize: Style.bar.iconSlot
-    text: "T"
+    // Empty component lets our Canvas shield+T icon align cleanly with the bar.
+    iconComponent: emptyIcon
     tooltipText: root.computedTooltip
+
+    Component { id: emptyIcon; Item {} }
+
+    Canvas {
+      id: tShieldIcon
+      readonly property real iconDim: Math.max(14, Math.min(Style.bar.iconCanvas, button.height - 6))
+      width: iconDim
+      height: iconDim
+      anchors.horizontalCenter: parent.horizontalCenter
+      y: Math.round((parent.height - height) / 2) + Style.space(1)
+      scale: button.pressScale
+      antialiasing: true
+
+      readonly property color fg: button.active && button.useActiveColor ? button.activeColor : button.foreground
+      readonly property real iconOpacity: service.studentFound ? 0.95 : 0.65
+
+      onFgChanged: requestPaint()
+      onIconOpacityChanged: requestPaint()
+      onWidthChanged: requestPaint()
+      onHeightChanged: requestPaint()
+
+      onPaint: {
+        var ctx = getContext("2d")
+        ctx.reset()
+        ctx.clearRect(0, 0, width, height)
+
+        var sx = width / 16.0
+        var sy = height / 16.0
+        ctx.save()
+        ctx.scale(sx, sy)
+        ctx.globalAlpha = iconOpacity
+
+        // Shield silhouette (T-Generation style)
+        ctx.fillStyle = fg
+        ctx.beginPath()
+        ctx.moveTo(3.2, 1.5)
+        ctx.lineTo(12.8, 1.5)
+        ctx.quadraticCurveTo(14.3, 1.5, 14.3, 3.0)
+        ctx.lineTo(14.3, 8.6)
+        ctx.quadraticCurveTo(14.3, 12.2, 8.0, 15.0)
+        ctx.quadraticCurveTo(1.7, 12.2, 1.7, 8.6)
+        ctx.lineTo(1.7, 3.0)
+        ctx.quadraticCurveTo(1.7, 1.5, 3.2, 1.5)
+        ctx.closePath()
+        ctx.fill()
+
+        // Bold geometric "T" cutout
+        ctx.globalCompositeOperation = "destination-out"
+        ctx.fillStyle = "#000000"
+        // Top crossbar
+        ctx.fillRect(4.4, 4.3, 7.2, 2.2)
+        // Vertical stem
+        ctx.fillRect(6.9, 6.2, 2.2, 5.7)
+
+        ctx.restore()
+      }
+    }
 
     onPressed: function(b) {
       if (b === Qt.MiddleButton) root.refresh()
