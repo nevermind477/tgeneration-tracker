@@ -1,44 +1,61 @@
-# T-Generation Tracker — Omarchy Plugin
+# T-Generation Tracker
 
-Плагин для **Omarchy 4 / Quickshell (Qt 6 / QML)** на ARM64 (`aarch64`) и x86_64, позволяющий ученикам курса **Т-Поколение** отслеживать результаты, рейтинг, аналитику задач, Win Streak и GitHub-style Activity Heatmap по реальным данным [algocourses.ru](https://algocourses.ru).
+Плагин для **Omarchy 4 / Quickshell (Qt 6 / QML)** (`aarch64` и `x86_64`), добавляющий в верхнюю панель трекер результатов, рейтинга, задач, Win Streak и GitHub-style Activity Heatmap по открытым данным [algocourses.ru](https://algocourses.ru).
 
 **ID плагина:** `community.tgeneration-tracker`
 
 ## Возможности
 
-- **Интеграция в верхнюю панель Omarchy:** иконка с адаптацией к теме, tooltip с местом и винстриком, индикатор отсутствия/офлайн-данных, левый клик открывает компактный popup, средний — обновление, правый — расширенную аналитику.
-- **Первоначальная настройка без пароля:** ввод ФИО, выбор параллели (`c2026`, `bs2026`, `b2026`, `xs2026`, `x2026`, `munic2026`), фильтр по городу/группе и подтверждение найденного профиля.
-- **Личный рейтинг и таблица параллели:** место по правилам AlgoCourses (с учётом ничьих), участники выше/ниже, отставание от соседа сверху и отрыв от соседа снизу, полная таблица с подсветкой пользователя и режимами по контестам / по задачам.
-- **Аналитика задач:** процент решивших с честным знаменателем (участники с подтверждёнными данными и вся таблица), визуальная шкала сложности, место по каждой задаче, сортировка по номеру, сложности, % решивших и баллам.
-- **Win Streak и GitHub-style Activity Heatmap:** локальный часовой пояс, настраиваемые пороги интенсивности (по умолчанию `0 / 1 / 2-3 / 4-5 / 6+`), периоды `3 мес / 6 мес / 1 год / всё время`, подробности по клику на день, SQLite-дедупликация задач.
-- **Динамика прогресса:** графики баллов, места в рейтинге и решённых задач по дням на основе сохранённых снимков в SQLite.
+- Иконка `T` в верхней панели с tooltip (место, баллы, винстрик) и индикатором состояния.
+- Компактная всплывающая панель и расширенное окно аналитики в цветах текущей темы Omarchy.
+- Поиск и подтверждение ученика по ФИО и параллели (`c2026`, `bs2026`, `b2026`, `xs2026`, `x2026`, `munic2026`) без логина и пароля.
+- Личный рейтинг с учётом ничьих, полная таблица участников, аналитика задач с процентом решивших и шкалой сложности.
+- Win Streak, GitHub-style Activity Heatmap (`3m` / `6m` / `1y` / `all`), локальный SQLite-кэш и автообновление.
 
 ## Зависимости
 
-- **Omarchy 4.x** с Quickshell (Qt 6 / QML)
-- `python3` (только стандартная библиотека, без сторонних pip-пакетов)
-- `jq`, `git` (стандартные зависимости `omarchy plugin`)
-- `libnotify` (`notify-send`, опционально — для уведомлений о новых решённых задачах и изменении рейтинга)
+- **Omarchy 4.x** (Quickshell, Qt 6 / QML)
+- `python3` (только стандартная библиотека, без сторонних пакетов)
+- `git`, `jq` (стандартные зависимости `omarchy plugin`)
+- `libnotify` (`notify-send`, опционально — для уведомлений)
 
-## Быстрая установка через Omarchy Plugin Manager
+No `sudo` or `pkexec` is required.
 
-После публикации репозитория на GitHub:
+## Установка
+
+Через Omarchy Plugin Manager:
 
 ```bash
 omarchy plugin add https://github.com/nevermind477/omarchy-tgeneration-tracker.git --enable
 ```
 
-Или локально из клонированного репозитория:
+Локально из клонированного репозитория:
 
 ```bash
-chmod +x install.sh uninstall.sh
-./install.sh --yes
+./install.sh --section right --yes
 ```
 
 ## Обновление и удаление
 
-- **Обновление:** `omarchy plugin update community.tgeneration-tracker`
-- **Выключение:** `omarchy plugin disable community.tgeneration-tracker`
-- **Удаление:** `omarchy plugin remove community.tgeneration-tracker` (или `./uninstall.sh`, с `--purge-data` для удаления локальной базы SQLite и настроек).
+Обновление:
 
-Подробнее: [docs/installation.md](docs/installation.md) и [docs/architecture.md](docs/architecture.md).
+```bash
+omarchy plugin update community.tgeneration-tracker
+```
+
+Выключение и удаление:
+
+```bash
+omarchy plugin disable community.tgeneration-tracker
+omarchy plugin remove community.tgeneration-tracker --yes
+```
+
+Либо через скрипт удаления (опционально с флагом `--purge-data` для очистки SQLite-базы и настроек):
+
+```bash
+./uninstall.sh
+```
+
+## Лицензия
+
+Распространяется под лицензией [MIT](LICENSE).
