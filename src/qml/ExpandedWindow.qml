@@ -33,7 +33,7 @@ FloatingWindow {
   color: Commons.Color.background
   implicitWidth: 1020
   implicitHeight: 680
-  minimumSize: Qt.size(780, 520)
+  minimumSize: Qt.size(640, 480)
   visible: false
 
   Item {

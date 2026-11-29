@@ -38,13 +38,14 @@ Column {
   spacing: Style.space(10)
 
   // Controls bar: search, status filter, and sort selector
-  Row {
+  Flow {
+    id: controlsFlow
     width: parent.width
     spacing: Style.space(8)
 
     TextField {
       id: searchBox
-      width: Style.space(220)
+      width: Style.space(210)
       placeholderText: "Поиск задачи или контеста..."
       foreground: root.fg
       accent: root.accent
@@ -53,7 +54,6 @@ Column {
 
     Row {
       spacing: Style.space(4)
-      anchors.verticalCenter: parent.verticalCenter
       Button {
         text: "Все"
         selected: root.statusFilter === "all"
@@ -83,11 +83,8 @@ Column {
       }
     }
 
-    Item { width: Style.space(6); height: 1 }
-
     Row {
       spacing: Style.space(4)
-      anchors.verticalCenter: parent.verticalCenter
       Text {
         text: "Сортировка:"
         textFormat: Text.PlainText
@@ -135,7 +132,7 @@ Column {
   ListView {
     id: listView
     width: parent.width
-    height: parent.height - Style.space(70)
+    height: parent.height - controlsFlow.height - Style.space(34)
     clip: true
     spacing: Style.space(6)
     boundsBehavior: Flickable.StopAtBounds
