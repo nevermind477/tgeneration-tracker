@@ -15,9 +15,33 @@ Item {
     ? weeks.slice(Math.max(0, weeks.length - maxWeeks)) : weeks
   readonly property int columns: visibleWeeks.length
   implicitWidth: columns * cellSize + Math.max(0, columns - 1) * gap
-  implicitHeight: 7 * cellSize + 6 * gap + (showHover ? Style.space(20) : 0)
+  implicitHeight: 16 + 7 * cellSize + 6 * gap + (showHover ? Style.space(20) : 0)
   width: implicitWidth
   height: implicitHeight
+
+  readonly property var monthLabels: buildMonthLabels()
+  readonly property var monthNames: ["янв", "фев", "мар", "апр", "май", "июн",
+    "июл", "авг", "сен", "окт", "ноя", "дек"]
+
+  function buildMonthLabels() {
+    var labels = []
+    var lastMonth = -1
+    for (var w = 0; w < visibleWeeks.length; w++) {
+      var days = visibleWeeks[w].days || []
+      for (var d = 0; d < days.length; d++) {
+        if (!days[d].in_range) continue
+        var date = new Date(String(days[d].date) + "T00:00:00")
+        if (isNaN(date.getTime())) break
+        var month = date.getMonth()
+        if (month !== lastMonth) {
+          labels[w] = monthNames[month]
+          lastMonth = month
+        }
+        break
+      }
+    }
+    return labels
+  }
 
   function levelColor(level, inRange) {
     if (!inRange) return "transparent"
@@ -26,8 +50,30 @@ Item {
     return Util.alpha(Color.accent, alphas[Math.min(4, level)])
   }
 
+  Row {
+    id: months
+    spacing: root.gap
+    Repeater {
+      model: root.visibleWeeks
+      Item {
+        required property int index
+        width: root.cellSize
+        height: 14
+        Text {
+          text: root.monthLabels[index] || ""
+          visible: text !== ""
+          color: Color.muted
+          font.family: Style.font.family
+          font.pixelSize: Style.font.caption
+          width: root.cellSize * 4
+        }
+      }
+    }
+  }
+
   Column {
     id: grid
+    anchors.top: months.bottom
     spacing: root.gap
     Row {
       spacing: root.gap

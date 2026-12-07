@@ -35,6 +35,9 @@ Daemon отдаёт:
                "rank_min":167,"rank_max":169,"total_participants":344},
   "streak": {"current":3,"max":10,"active_days":42,"total_solved":68},
   "activity": [{"date":"2026-12-08","solved":2,"attempts":5,"score":200}],
+  "heatmaps": {"3m": {"weeks": []}, "6m": {"weeks": []},
+               "1y": {"weeks": []}, "all": {"weeks": []}},
+  "ui": {"heatmap_period":"6m","recent_runs":1},
   "deadlines": [{"contest_id":25010,"title":"Графы 1",
                  "due_at":"2026-12-19T13:00:00+00:00","due_raw":"..."}],
   "recent_runs": [{"run_id":1,"contest_id":25010,"prob_id":1,
@@ -50,6 +53,12 @@ Daemon отдаёт:
 - Heatmap/activity — оттенки `accent`, не GitHub-зелёный.
 - Без хардкод-цветов.
 - Без `Column` внутри `Row` с зависимыми `width` (polish loop).
+
+## Настройки в GUI
+
+Вкладка «Настройки» меняет `heatmap_period` (3м/6м/1г/всё),
+`recent_runs` (1/3/5) и уведомления. Изменения уходят daemon-командой
+`settings` и сохраняются в `~/.config/tgen/config.toml`.
 
 ## Ограничения текущего среза
 

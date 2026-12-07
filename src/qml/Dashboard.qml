@@ -183,7 +183,7 @@ FloatingWindow {
           }
 
           Text {
-            text: "КАЛЕНДАРЬ АКТИВНОСТИ • 6 МЕСЯЦЕВ"
+            text: "КАЛЕНДАРЬ АКТИВНОСТИ • " + (win.service ? win.service.heatmapPeriodLabel : "6 МЕСЯЦЕВ")
             color: win.dimFg
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
@@ -197,10 +197,11 @@ FloatingWindow {
             contentHeight: overviewHeatmap.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+            onContentWidthChanged: contentX = Math.max(0, contentWidth - width)
             Heatmap {
               id: overviewHeatmap
-              weeks: win.service ? win.service.heatmap.weeks : []
-              cellSize: 12
+              weeks: win.service ? win.service.heatmapWeeks : []
+              cellSize: 14
               gap: 3
               showHover: true
             }
@@ -221,25 +222,42 @@ FloatingWindow {
               Rectangle {
                 required property var modelData
                 Layout.fillWidth: true
-                Layout.preferredHeight: Style.space(34)
+                Layout.preferredHeight: Style.space(50)
                 radius: Style.cornerRadius
                 color: Util.alpha(Color.foreground, 0.08)
                 border.width: 1
                 border.color: win.service.isDeadlineUrgent(modelData)
                   ? win.urgent : Color.muted
-                Text {
+                Column {
                   anchors.left: parent.left
-                  anchors.leftMargin: Style.space(8)
+                  anchors.leftMargin: Style.space(10)
                   anchors.verticalCenter: parent.verticalCenter
-                  text: modelData.title
-                  color: win.fg
-                  font.family: Style.font.family
-                  font.pixelSize: Style.font.bodySmall
+                  width: parent.width - dueText.width - Style.space(24)
+                  spacing: Style.space(2)
+                  Text {
+                    width: parent.width
+                    elide: Text.ElideRight
+                    text: modelData.title
+                    color: win.fg
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.bodySmall
+                  }
+                  Text {
+                    text: (modelData.total > 0
+                      ? (modelData.solved + "/" + modelData.total + " задач")
+                      : "задачи не синхронизированы")
+                      + " • " + win.service.countdown(modelData.due_at)
+                    color: win.service.isDeadlineUrgent(modelData) ? win.urgent : win.dimFg
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
                 }
                 Text {
+                  id: dueText
                   anchors.right: parent.right
-                  anchors.rightMargin: Style.space(8)
-                  anchors.verticalCenter: parent.verticalCenter
+                  anchors.rightMargin: Style.space(10)
+                  anchors.top: parent.top
+                  anchors.topMargin: Style.space(9)
                   text: win.service.formatDeadline(modelData.due_at)
                   color: win.service.isDeadlineUrgent(modelData) ? win.urgent : win.dimFg
                   font.family: Style.font.family
@@ -264,7 +282,7 @@ FloatingWindow {
           Layout.fillWidth: true
           spacing: Style.space(8)
           Text {
-            text: "КАЛЕНДАРЬ АКТИВНОСТИ • 6 МЕСЯЦЕВ"
+            text: "КАЛЕНДАРЬ АКТИВНОСТИ • " + (win.service ? win.service.heatmapPeriodLabel : "6 МЕСЯЦЕВ")
             color: win.dimFg
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
@@ -278,10 +296,11 @@ FloatingWindow {
             contentHeight: heatmap.implicitHeight
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+            onContentWidthChanged: contentX = Math.max(0, contentWidth - width)
             Heatmap {
               id: heatmap
-              weeks: win.service ? win.service.heatmap.weeks : []
-              cellSize: 12
+              weeks: win.service ? win.service.heatmapWeeks : []
+              cellSize: 14
               gap: 3
               showHover: true
             }
@@ -340,25 +359,42 @@ FloatingWindow {
             Rectangle {
               required property var modelData
               Layout.fillWidth: true
-              Layout.preferredHeight: Style.space(36)
+              Layout.preferredHeight: Style.space(50)
               radius: Style.cornerRadius
               color: Util.alpha(Color.foreground, 0.08)
               border.width: 1
               border.color: win.service.isDeadlineUrgent(modelData)
                 ? win.urgent : Color.muted
-              Text {
+              Column {
                 anchors.left: parent.left
                 anchors.leftMargin: Style.space(10)
                 anchors.verticalCenter: parent.verticalCenter
-                text: (modelData.contest_ids ? modelData.contest_ids.join(", ") : modelData.contest_id) + " • " + modelData.title
-                color: win.fg
-                font.family: Style.font.family
-                font.pixelSize: Style.font.bodySmall
+                width: parent.width - dueText2.width - Style.space(24)
+                spacing: Style.space(2)
+                Text {
+                  width: parent.width
+                  elide: Text.ElideRight
+                  text: (modelData.contest_ids ? modelData.contest_ids.join(", ") : modelData.contest_id) + " • " + modelData.title
+                  color: win.fg
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.bodySmall
+                }
+                Text {
+                  text: (modelData.total > 0
+                    ? (modelData.solved + "/" + modelData.total + " задач")
+                    : "задачи не синхронизированы")
+                    + " • " + win.service.countdown(modelData.due_at)
+                  color: win.service.isDeadlineUrgent(modelData) ? win.urgent : win.dimFg
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                }
               }
               Text {
+                id: dueText2
                 anchors.right: parent.right
                 anchors.rightMargin: Style.space(10)
-                anchors.verticalCenter: parent.verticalCenter
+                anchors.top: parent.top
+                anchors.topMargin: Style.space(9)
                 text: win.service.formatDeadline(modelData.due_at)
                 color: win.service.isDeadlineUrgent(modelData) ? win.urgent : win.dimFg
                 font.family: Style.font.family
@@ -417,35 +453,106 @@ FloatingWindow {
         ColumnLayout {
           visible: win.activeTab === "settings"
           Layout.fillWidth: true
-          spacing: Style.space(6)
+          spacing: Style.space(10)
+
           Text {
-            text: "ПРОФИЛЬ"
+            text: "НАСТРОЙКИ"
             color: win.dimFg
             font.family: Style.font.family
             font.pixelSize: Style.font.caption
             font.bold: true
           }
+
           Text {
-            text: win.service
-              ? ("студент: " + (win.service.studentName || "—")
-                 + "\nкурс: " + win.service.course + " / " + win.service.filter
-                 + "\nauth: " + win.service.authMethod
-                 + "\ndaemon: " + (win.service.error === "" ? "connected" : win.service.error))
-              : "service не подключён"
-            color: win.fg
-            font.family: Style.font.family
-            font.pixelSize: Style.font.bodySmall
-            wrapMode: Text.Wrap
-          }
-          Text {
-            text: "Настройки меняются через ~/.config/tgen/config.toml\n"
-              + "Синхронизация: tgen sync\n"
-              + "Вход: tgen auth login --contest 25010\n"
-              + "API key: tgen auth api-key"
+            text: "Период календаря влияет на размер и количество квадратиков. "
+              + "«3м» — крупнее и меньше, «Всё» — вся история."
             color: win.dimFg
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
             wrapMode: Text.Wrap
+            Layout.fillWidth: true
+          }
+          RowLayout {
+            spacing: Style.space(6)
+            ActionButton {
+              label: "3 месяца"
+              active: win.service && win.service.heatmapPeriod === "3m"
+              onClicked: win.service.updateSettings({ heatmap_period: "3m" })
+            }
+            ActionButton {
+              label: "6 месяцев"
+              active: win.service && win.service.heatmapPeriod === "6m"
+              onClicked: win.service.updateSettings({ heatmap_period: "6m" })
+            }
+            ActionButton {
+              label: "1 год"
+              active: win.service && win.service.heatmapPeriod === "1y"
+              onClicked: win.service.updateSettings({ heatmap_period: "1y" })
+            }
+            ActionButton {
+              label: "Всё"
+              active: win.service && win.service.heatmapPeriod === "all"
+              onClicked: win.service.updateSettings({ heatmap_period: "all" })
+            }
+            Item { Layout.fillWidth: true }
+          }
+
+          Text {
+            text: "Сколько последних посылок показывать в поповере и на вкладке «Посылки»."
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+          }
+          RowLayout {
+            spacing: Style.space(6)
+            Repeater {
+              model: [1, 3, 5]
+              ActionButton {
+                required property var modelData
+                label: String(modelData)
+                active: win.service && Number(win.service.settings.recent_runs || 1) === modelData
+                onClicked: win.service.updateSettings({ recent_runs: modelData })
+              }
+            }
+            Item { Layout.fillWidth: true }
+          }
+
+          Text {
+            text: "Уведомления о новых задачах, рейтинге и дедлайнах."
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+          }
+          RowLayout {
+            spacing: Style.space(6)
+            ActionButton {
+              label: "Уведомления: вкл"
+              active: win.service && win.service.notifications.enabled === true
+              onClicked: win.service.updateSettings({ notifications_enabled: true })
+            }
+            ActionButton {
+              label: "выкл"
+              active: win.service && win.service.notifications.enabled === false
+              onClicked: win.service.updateSettings({ notifications_enabled: false })
+            }
+            Item { Layout.fillWidth: true }
+          }
+
+          Text {
+            text: "Профиль: " + (win.service ? (win.service.studentName || "—") : "—")
+              + " • " + (win.service ? win.service.course + "/" + win.service.filter : "—")
+              + "\nauth: " + (win.service ? win.service.authMethod : "—")
+              + "\ndaemon: " + (win.service && win.service.error === "" ? "connected" : (win.service ? win.service.error : "—"))
+              + "\nconfig: ~/.config/tgen/config.toml"
+            color: win.fg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
           }
         }
 

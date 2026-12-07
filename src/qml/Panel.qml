@@ -149,17 +149,17 @@ Item {
       }
 
       Text {
-        text: "АКТИВНОСТЬ • 6 МЕСЯЦЕВ"
+        text: "АКТИВНОСТЬ • ПОСЛЕДНИЕ 3 МЕСЯЦА"
         color: root.dimFg
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
         font.bold: true
       }
       Heatmap {
-        weeks: root.service ? root.service.heatmap.weeks : []
-        maxWeeks: 27
-        cellSize: 7
-        gap: 2
+        weeks: root.service ? root.service.heatmapWeeks : []
+        maxWeeks: 14
+        cellSize: 11
+        gap: 3
         showHover: false
       }
 
@@ -179,28 +179,42 @@ Item {
           Rectangle {
             required property var modelData
             width: parent.width
-            height: Style.space(34)
+            height: Style.space(48)
             radius: Style.cornerRadius
             color: Util.alpha(Color.foreground, 0.08)
             border.width: 1
             border.color: root.service && root.service.isDeadlineUrgent(modelData)
               ? root.urgent : Color.muted
-            Text {
+            Column {
               anchors.left: parent.left
               anchors.leftMargin: Style.space(8)
               anchors.verticalCenter: parent.verticalCenter
               width: parent.width - dueText.width - Style.space(20)
-              elide: Text.ElideRight
-              text: modelData.title
-              color: root.fg
-              font.family: Style.font.family
-              font.pixelSize: Style.font.bodySmall
+              spacing: Style.space(2)
+              Text {
+                width: parent.width
+                elide: Text.ElideRight
+                text: modelData.title
+                color: root.fg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                text: (modelData.total > 0
+                  ? (modelData.solved + "/" + modelData.total + " задач")
+                  : "задачи не синхронизированы")
+                  + " • " + root.service.countdown(modelData.due_at)
+                color: root.service.isDeadlineUrgent(modelData) ? root.urgent : root.dimFg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+              }
             }
             Text {
               id: dueText
               anchors.right: parent.right
               anchors.rightMargin: Style.space(8)
-              anchors.verticalCenter: parent.verticalCenter
+              anchors.top: parent.top
+              anchors.topMargin: Style.space(8)
               text: root.service.formatDeadline(modelData.due_at)
               color: root.service.isDeadlineUrgent(modelData) ? root.urgent : root.dimFg
               font.family: Style.font.family

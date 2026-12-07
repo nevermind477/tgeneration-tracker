@@ -33,16 +33,8 @@ BarWidget {
       + "\nВинстрик: " + streakDays + " дн." + deadline + method
   }
 
-  readonly property bool showAttentionDot: !service.ready || service.error !== ""
-    || !service.authenticated || (nextDeadline && service.isDeadlineUrgent(nextDeadline))
-  readonly property color dotColor: {
-    if (!service.ready) return Color.muted
-    if (service.error !== "") return Color.urgent
-    if (!service.authenticated) return Color.accent
-    if (nextDeadline && service.isDeadlineUrgent(nextDeadline)) return Color.urgent
-    return Color.accent
-  }
-
+  implicitWidth: Style.bar.iconSlot
+  implicitHeight: Style.bar.iconSlot
 
   function injectTargets() {
     if (panelLoader.item) {
@@ -60,9 +52,6 @@ BarWidget {
 
   onBarChanged: injectTargets()
   onSettingsChanged: injectTargets()
-
-  implicitWidth: Style.bar.iconSlot
-  implicitHeight: Style.bar.iconSlot
 
 
   function open() {
@@ -123,6 +112,8 @@ BarWidget {
     function refresh(): void { root.refresh() }
     function expand(): void { root.openExpanded("overview") }
     function activity(): void { root.openExpanded("activity") }
+    function settings(): void { root.openExpanded("settings") }
+    function deadlines(): void { root.openExpanded("deadlines") }
   }
 
   BarIconButton {
@@ -147,7 +138,7 @@ BarWidget {
       antialiasing: true
       readonly property color fg: button.active && button.useActiveColor
         ? button.activeColor : Color.foreground
-      readonly property real iconOpacity: root.service && root.service.ready ? 0.95 : 0.65
+      readonly property real iconOpacity: 1.0
       onFgChanged: requestPaint()
       onIconOpacityChanged: requestPaint()
       onWidthChanged: requestPaint()
@@ -188,18 +179,5 @@ BarWidget {
     }
   }
 
-  Rectangle {
-    id: statusDot
-    enabled: false
-    visible: root.showAttentionDot
-    z: button.z + 1
-    anchors.right: button.right
-    anchors.rightMargin: Style.space(3)
-    anchors.top: button.top
-    anchors.topMargin: Style.space(5)
-    width: Style.space(5)
-    height: width
-    radius: width / 2
-    color: root.dotColor
-  }
+
 }

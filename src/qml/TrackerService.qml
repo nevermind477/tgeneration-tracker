@@ -26,10 +26,22 @@ Item {
   property var streak: ({})
   property var activity: []
   property var heatmap: ({ weeks: [] })
+  property var heatmaps: ({})
+  property string heatmapPeriod: "6m"
+  property int clockTick: 0
+  property var settings: ({})
+  property var notifications: ({})
   property var deadlines: []
   property var recentRuns: []
 
   readonly property bool authenticated: account.authenticated === true
+  readonly property string heatmapPeriodLabel: heatmapPeriod === "3m" ? "3 МЕСЯЦА"
+    : heatmapPeriod === "1y" ? "1 ГОД"
+    : heatmapPeriod === "all" ? "ВСЯ ИСТОРИЯ" : "6 МЕСЯЦЕВ"
+  readonly property var heatmapWeeks: {
+    var data = heatmaps[heatmapPeriod]
+    return data && data.weeks ? data.weeks : (heatmap.weeks || [])
+  }
   readonly property string authMethod: String(account.auth_method || "anonymous")
   readonly property string studentName: String(account.student || "")
   readonly property string course: String(account.course || "c2026")
@@ -42,6 +54,27 @@ Item {
   function refresh() {
     loading = true
     send({ type: "refresh" })
+  }
+
+  function updateSettings(updates) {
+    if (updates && updates.heatmap_period)
+      heatmapPeriod = String(updates.heatmap_period)
+    send({ type: "settings", updates: updates || ({}) })
+  }
+
+  function countdown(value) {
+    if (clockTick < 0) return ""
+    if (!value) return ""
+    var date = new Date(value)
+    if (isNaN(date.getTime())) return ""
+    var diff = date.getTime() - Date.now()
+    if (diff <= 0) return "дедлайн прошёл"
+    var days = Math.floor(diff / 86400000)
+    var hours = Math.floor((diff % 86400000) / 3600000)
+    var minutes = Math.floor((diff % 3600000) / 60000)
+    if (days > 0) return "осталось " + days + " д " + hours + " ч"
+    if (hours > 0) return "осталось " + hours + " ч " + minutes + " мин"
+    return "осталось " + minutes + " мин"
   }
 
   function send(message) {
@@ -89,6 +122,10 @@ Item {
     streak = message.streak || ({})
     activity = message.activity || []
     heatmap = message.heatmap || ({ weeks: [] })
+    heatmaps = message.heatmaps || ({})
+    settings = message.ui || ({})
+    notifications = message.notifications || ({})
+    heatmapPeriod = String(settings.heatmap_period || "6m")
     deadlines = message.deadlines || []
     recentRuns = message.recent_runs || []
     ready = true
@@ -177,5 +214,12 @@ Item {
     repeat: true
     running: root.ready
     onTriggered: root.refresh()
+  }
+
+  Timer {
+    interval: 60000
+    repeat: true
+    running: true
+    onTriggered: root.clockTick++
   }
 }

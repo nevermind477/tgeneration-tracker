@@ -57,6 +57,7 @@ impl Default for SyncConfig {
 #[serde(default)]
 pub struct UiConfig {
     pub heatmap_period: String,
+    pub recent_runs: u32,
     pub language: String,
     pub default_view: String,
 }
@@ -65,6 +66,7 @@ impl Default for UiConfig {
     fn default() -> Self {
         Self {
             heatmap_period: "6m".to_string(),
+            recent_runs: 1,
             language: "ru".to_string(),
             default_view: "compact".to_string(),
         }

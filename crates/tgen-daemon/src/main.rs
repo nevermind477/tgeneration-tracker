@@ -137,6 +137,18 @@ async fn run_server() -> Result<()> {
                     "state" | "refresh" => {
                         let _ = send_state(&mut writer).await;
                     }
+                    "settings" => {
+                        if let Some(updates) = command.get("updates")
+                            && let Err(error) = apply_settings(updates)
+                        {
+                            let _ = write_line(
+                                &mut writer,
+                                &json!({"type": "error", "message": format!("{error:#}")}),
+                            )
+                            .await;
+                        }
+                        let _ = send_state(&mut writer).await;
+                    }
                     "shutdown" => {
                         let _ = write_line(&mut writer, &json!({"type": "bye"})).await;
                         let _ = std::fs::remove_file(&socket_for_task);
@@ -230,15 +242,31 @@ fn build_state() -> Result<Value> {
         .as_ref()
         .and_then(|db| account_id.and_then(|id| db.daily_activity(id, 30).ok()))
         .unwrap_or_default();
-    let heatmap = build_heatmap(&activity, 182);
+    let activity_all = db
+        .as_ref()
+        .and_then(|db| account_id.and_then(|id| db.daily_activity(id, 3650).ok()))
+        .unwrap_or_default();
+    let all_days = activity_all
+        .first()
+        .map(|item| (today - item.date).num_days() + 1)
+        .unwrap_or(365)
+        .clamp(90, 3650);
+    let heatmaps = json!({
+        "3m": build_heatmap(&activity_all, 91),
+        "6m": build_heatmap(&activity_all, 182),
+        "1y": build_heatmap(&activity_all, 365),
+        "all": build_heatmap(&activity_all, all_days),
+    });
+    let heatmap = build_heatmap(&activity_all, 182);
     let raw_deadlines = db
         .as_ref()
         .and_then(|db| db.upcoming_deadlines(14).ok())
         .unwrap_or_default();
     let deadlines = group_deadlines(&raw_deadlines, account_id, db.as_ref(), &contest_totals);
+    let recent_limit = config.ui.recent_runs.clamp(1, 10);
     let recent_runs = db
         .as_ref()
-        .and_then(|db| account_id.and_then(|id| db.recent_runs(id, 5).ok()))
+        .and_then(|db| account_id.and_then(|id| db.recent_runs(id, recent_limit).ok()))
         .unwrap_or_default();
     let run_count = db
         .as_ref()
@@ -263,6 +291,7 @@ fn build_state() -> Result<Value> {
         "streak": streak,
         "activity": activity,
         "heatmap": heatmap,
+        "heatmaps": heatmaps,
         "deadlines": deadlines,
         "recent_runs": recent_runs,
         "run_count": run_count,
@@ -277,6 +306,8 @@ struct DeadlineGroup {
     due_raw: String,
     contest_ids: Vec<i64>,
     titles: Vec<String>,
+    solved: i64,
+    total: usize,
 }
 
 fn group_deadlines(
@@ -306,9 +337,13 @@ fn group_deadlines(
             due_raw: row.due_raw.clone(),
             contest_ids: Vec::new(),
             titles: Vec::new(),
+            solved: 0,
+            total: 0,
         });
         if !entry.contest_ids.contains(&row.contest_id) {
             entry.contest_ids.push(row.contest_id);
+            entry.solved += solved;
+            entry.total += total;
         }
         if !entry.titles.contains(&row.title) {
             entry.titles.push(row.title.clone());
@@ -324,6 +359,8 @@ fn group_deadlines(
                 "contest_ids": group.contest_ids,
                 "due_at": group.due_at,
                 "due_raw": group.due_raw,
+                "solved": group.solved,
+                "total": group.total,
             })
         })
         .collect()
@@ -387,6 +424,33 @@ fn heatmap_level(count: i64) -> i64 {
     } else {
         1
     }
+}
+
+fn apply_settings(updates: &Value) -> Result<()> {
+    let paths = Paths::new()?;
+    let mut config = Config::load(&paths)?;
+    if let Some(period) = updates.get("heatmap_period").and_then(Value::as_str)
+        && ["3m", "6m", "1y", "all"].contains(&period)
+    {
+        config.ui.heatmap_period = period.to_string();
+    }
+    if let Some(limit) = updates.get("recent_runs").and_then(Value::as_u64) {
+        config.ui.recent_runs = (limit as u32).clamp(1, 10);
+    }
+    if let Some(enabled) = updates
+        .get("notifications_enabled")
+        .and_then(Value::as_bool)
+    {
+        config.notifications.enabled = enabled;
+    }
+    if let Some(minutes) = updates
+        .get("refresh_interval_minutes")
+        .and_then(Value::as_u64)
+    {
+        config.sync.refresh_interval_minutes = minutes.clamp(1, 1440);
+    }
+    config.save(&paths)?;
+    Ok(())
 }
 
 #[cfg(unix)]
