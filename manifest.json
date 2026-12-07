@@ -2,19 +2,19 @@
   "schemaVersion": 1,
   "id": "community.tgeneration-tracker",
   "name": "T-Generation Tracker",
-  "version": "1.0.0",
+  "version": "2.0.0-alpha.1",
   "author": "T-Generation Community",
   "license": "MIT",
-  "description": "Отслеживание рейтинга, задач, винстрика и календаря активности Т-Поколение (AlgoCourses) в верхней панели Omarchy.",
+  "description": "Rust-трекер рейтинга, задач, дедлайнов, винстрика и календаря активности Т-Поколение (AlgoCourses) в верхней панели Omarchy.",
   "kinds": [
     "bar-widget"
   ],
   "entryPoints": {
-    "barWidget": "src/qml/BarWidget.qml"
+    "barWidget": "src/qml/v2/BarWidget.qml"
   },
   "barWidget": {
     "displayName": "T-Generation Tracker",
-    "description": "Персональный рейтинг, статистика задач, винстрик и GitHub-style heatmap для AlgoCourses.",
+    "description": "Персональный рейтинг, статистика задач, дедлайны, винстрик и GitHub-style heatmap для AlgoCourses.",
     "category": "Info",
     "allowMultiple": false,
     "defaultSection": "right"

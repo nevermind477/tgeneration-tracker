@@ -2,11 +2,13 @@ use std::collections::HashSet;
 use std::path::Path;
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
-use rusqlite::{Connection, params};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
-use crate::error::Result;
-use crate::models::{RunInfo, status_label};
+use crate::algocourses::Deadline;
+use crate::error::{Error, Result};
+use crate::models::{RunInfo, StandingsPayload, status_label};
 use crate::paths::Paths;
 
 /// SQLite storage for accounts, courses, runs, deadlines and sync state.
@@ -154,6 +156,7 @@ impl Database {
 
             CREATE TABLE IF NOT EXISTS deadlines (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                course_id TEXT,
                 contest_id INTEGER NOT NULL,
                 title TEXT NOT NULL,
                 due_at TEXT,
@@ -188,6 +191,7 @@ impl Database {
         )?;
         // Additive migrations for databases created before Phase 2.
         self.ensure_column("runs", "submitted_date", "TEXT")?;
+        self.ensure_column("deadlines", "course_id", "TEXT")?;
         Ok(())
     }
 
@@ -438,6 +442,128 @@ impl Database {
         )?;
         Ok(count)
     }
+
+    pub fn save_standings_cache(
+        &self,
+        course: &str,
+        filter: &str,
+        payload: &StandingsPayload,
+    ) -> Result<()> {
+        let cache_key = format!("{course}:{filter}");
+        let now = Utc::now().to_rfc3339();
+        let json = serde_json::to_string(payload)?;
+        self.conn.execute(
+            r#"
+            INSERT INTO standings_cache (cache_key, course_id, filter_tag, fetched_at, payload_json)
+            VALUES (?1, ?2, ?3, ?4, ?5)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                fetched_at = excluded.fetched_at,
+                payload_json = excluded.payload_json
+            "#,
+            params![cache_key, course, filter, now, json],
+        )?;
+        Ok(())
+    }
+
+    pub fn load_standings_cache(
+        &self,
+        course: &str,
+        filter: &str,
+    ) -> Result<Option<StandingsPayload>> {
+        let cache_key = format!("{course}:{filter}");
+        let row = self
+            .conn
+            .query_row(
+                "SELECT payload_json FROM standings_cache WHERE cache_key = ?1",
+                [cache_key],
+                |row| row.get::<_, SqlValue>(0),
+            )
+            .optional()?;
+        match row {
+            Some(SqlValue::Text(json)) => Ok(Some(serde_json::from_str(&json)?)),
+            Some(SqlValue::Blob(bytes)) => {
+                let json = String::from_utf8(bytes)
+                    .map_err(|error| Error::Parse(format!("cache is not UTF-8: {error}")))?;
+                Ok(Some(serde_json::from_str(&json)?))
+            }
+            Some(_) => Err(Error::Parse("standings cache has invalid type".to_string())),
+            None => Ok(None),
+        }
+    }
+
+    pub fn save_deadlines(&self, course: &str, deadlines: &[Deadline]) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        for deadline in deadlines {
+            let due_at = deadline.due_at.map(|value| value.to_rfc3339());
+            tx.execute(
+                r#"
+                INSERT INTO deadlines (course_id, contest_id, title, due_at, due_raw, source)
+                VALUES (?1, ?2, ?3, ?4, ?5, 'algocourses')
+                ON CONFLICT(contest_id, due_at) DO UPDATE SET
+                    course_id = excluded.course_id,
+                    title = excluded.title,
+                    due_raw = excluded.due_raw,
+                    source = excluded.source
+                "#,
+                params![
+                    course,
+                    deadline.contest_id.parse::<i64>().unwrap_or(0),
+                    &deadline.title,
+                    due_at,
+                    &deadline.due_raw,
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(deadlines.len())
+    }
+
+    pub fn upcoming_deadlines(&self, days: u32) -> Result<Vec<DeadlineRow>> {
+        let now = Utc::now().to_rfc3339();
+        let horizon = (Utc::now() + chrono::Duration::days(i64::from(days))).to_rfc3339();
+        let mut statement = self.conn.prepare(
+            r#"
+            SELECT contest_id, title, due_at, due_raw
+            FROM deadlines
+            WHERE due_at IS NOT NULL AND due_at >= ?1 AND due_at <= ?2
+            ORDER BY due_at ASC
+            "#,
+        )?;
+        let rows = statement.query_map(params![now, horizon], |row| {
+            Ok(DeadlineRow {
+                contest_id: row.get(0)?,
+                title: row.get(1)?,
+                due_at: row.get(2)?,
+                due_raw: row.get(3)?,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
+    pub fn recent_runs(&self, account_id: i64, limit: u32) -> Result<Vec<RunRow>> {
+        let mut statement = self.conn.prepare(
+            r#"
+            SELECT run_id, contest_id, prob_id, submitted_at, verdict, score
+            FROM runs
+            WHERE account_id = ?1
+            ORDER BY submitted_at DESC
+            LIMIT ?2
+            "#,
+        )?;
+        let rows = statement.query_map(params![account_id, limit], |row| {
+            Ok(RunRow {
+                run_id: row.get(0)?,
+                contest_id: row.get(1)?,
+                prob_id: row.get(2)?,
+                submitted_at: row.get(3)?,
+                verdict: row.get(4)?,
+                score: row.get(5)?,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -457,6 +583,24 @@ pub struct StreakSummary {
     pub last_active: Option<NaiveDate>,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeadlineRow {
+    pub contest_id: i64,
+    pub title: String,
+    pub due_at: Option<String>,
+    pub due_raw: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RunRow {
+    pub run_id: i64,
+    pub contest_id: i64,
+    pub prob_id: i64,
+    pub submitted_at: Option<String>,
+    pub verdict: String,
+    pub score: Option<i64>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,6 +613,74 @@ mod tests {
         let path = dir.join("test.db");
         let db = Database::open_path(&path).expect("db");
         assert_eq!(db.schema_version().expect("version"), "1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn caches_standings_deadlines_and_recent_runs() {
+        use chrono::TimeZone;
+
+        let dir = std::env::temp_dir().join(format!(
+            "tgen-db-cache-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = Database::open_path(&dir.join("test.db")).expect("db");
+        let account = db
+            .ensure_account("test", "ejudge", "1", None)
+            .expect("account");
+
+        let payload: StandingsPayload =
+            serde_json::from_str(r#"{"standings":[{"name":"Иванов Иван","place":"2-3","score":80}],"contests":[],"filters":[]}"#)
+                .expect("payload");
+        db.save_standings_cache("c2026", "c2026", &payload)
+            .expect("save standings");
+        let cached = db
+            .load_standings_cache("c2026", "c2026")
+            .expect("load standings")
+            .expect("cache");
+        assert_eq!(cached.standings[0].name, "Иванов Иван");
+        assert!(crate::stats::student_summary(&cached, "Иванов Иван").is_some());
+
+        let deadline = Deadline {
+            contest_id: "25010".to_string(),
+            title: "Графы 1".to_string(),
+            lesson_date: None,
+            due_raw: "19.12.2026 16:00".to_string(),
+            due_at: Some(
+                Utc.with_ymd_and_hms(2026, 12, 19, 13, 0, 0)
+                    .single()
+                    .expect("due"),
+            ),
+        };
+        db.save_deadlines("c2026", &[deadline]).expect("deadlines");
+        let upcoming = db.upcoming_deadlines(365).expect("upcoming");
+        assert_eq!(upcoming.len(), 1);
+        assert_eq!(upcoming[0].contest_id, 25010);
+
+        let run = RunInfo {
+            run_id: 1,
+            prob_id: 1,
+            run_time: Utc
+                .with_ymd_and_hms(2026, 12, 8, 12, 0, 0)
+                .single()
+                .expect("run")
+                .timestamp(),
+            status: 8,
+            failed_test: None,
+            passed_tests: Some(10),
+            score: Some(100),
+        };
+        db.upsert_runs(account, 25010, &[run]).expect("runs");
+        let recent = db.recent_runs(account, 5).expect("recent");
+        assert_eq!(recent.len(), 1);
+        assert_eq!(recent[0].verdict, "Accepted");
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -5,7 +5,9 @@ use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use tgen_core::auth::AuthState;
 use tgen_core::config::Config;
+use tgen_core::db::Database;
 use tgen_core::paths::Paths;
+use tgen_core::stats;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tracing_subscriber::EnvFilter;
 
@@ -142,8 +144,15 @@ async fn client_request(command: &str) -> Result<()> {
     let (reader, mut writer) = stream.into_split();
     write_line(&mut writer, &json!({ "type": command })).await?;
     let mut lines = BufReader::new(reader).lines();
-    if let Ok(Some(line)) = lines.next_line().await {
-        println!("{line}");
+    for _ in 0..3 {
+        if let Ok(Some(line)) = lines.next_line().await {
+            println!("{line}");
+            if line.contains("\"type\":\"state\"") {
+                break;
+            }
+        } else {
+            break;
+        }
     }
     Ok(())
 }
@@ -156,11 +165,47 @@ async fn client_request(_command: &str) -> Result<()> {
 fn build_state() -> Result<Value> {
     let paths = Paths::new()?;
     let config = Config::load(&paths)?;
-    let auth = AuthState::from_env_and_session(&paths);
+    let auth = AuthState::from_env_and_session_for(&paths, &config.account.profile);
+
+    let db = Database::open(&paths).ok();
+    let login = auth.login.clone().unwrap_or_else(|| "local".to_string());
+    let account_id = db.as_ref().and_then(|db| {
+        db.ensure_account(&config.account.profile, "ejudge", &login, None)
+            .ok()
+    });
+    let personal = db
+        .as_ref()
+        .and_then(|db| {
+            db.load_standings_cache(&config.account.course, &config.account.filter)
+                .ok()
+                .flatten()
+        })
+        .and_then(|payload| stats::student_summary(&payload, &config.account.student));
+    let today = chrono::Local::now().date_naive();
+    let streak = db
+        .as_ref()
+        .and_then(|db| account_id.and_then(|id| db.streak(id, today).ok()));
+    let activity = db
+        .as_ref()
+        .and_then(|db| account_id.and_then(|id| db.daily_activity(id, 30).ok()))
+        .unwrap_or_default();
+    let deadlines = db
+        .as_ref()
+        .and_then(|db| db.upcoming_deadlines(14).ok())
+        .unwrap_or_default();
+    let recent_runs = db
+        .as_ref()
+        .and_then(|db| account_id.and_then(|id| db.recent_runs(id, 5).ok()))
+        .unwrap_or_default();
+    let run_count = db
+        .as_ref()
+        .and_then(|db| account_id.and_then(|id| db.run_count(id).ok()))
+        .unwrap_or(0);
+
     Ok(json!({
         "type": "state",
         "v": 1,
-        "generated_at": chrono_now(),
+        "generated_at": chrono::Utc::now().to_rfc3339(),
         "daemon": { "pid": std::process::id(), "version": tgen_core::VERSION },
         "account": {
             "profile": config.account.profile,
@@ -169,16 +214,18 @@ fn build_state() -> Result<Value> {
             "student": config.account.student,
             "authenticated": auth.is_authenticated(),
             "auth_method": auth.summary(),
+            "keyring": auth.has_keyring_sid,
         },
+        "personal": personal,
+        "streak": streak,
+        "activity": activity,
+        "deadlines": deadlines,
+        "recent_runs": recent_runs,
+        "run_count": run_count,
         "ui": config.ui,
         "sync": config.sync,
         "notifications": config.notifications,
     }))
-}
-
-fn chrono_now() -> String {
-    // Keep the skeleton dependency-light; real timestamps land with chrono/jiff.
-    format!("{:?}", std::time::SystemTime::now())
 }
 
 #[cfg(unix)]

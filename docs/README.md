@@ -7,6 +7,7 @@
 - [Algocourses protocol](protocol/algocourses.md)
 - [Авторизация](auth.md)
 - [CLI](cli.md)
+- [Omarchy UI v2](ui/omarchy-integration.md)
 
 ## Для агентов
 
@@ -26,4 +27,6 @@ cargo run -p tgen-cli -- deadlines --course c2026 --days 30
 cargo run -p tgen-cli -- auth status
 cargo run -p tgen-cli -- sync --contest 25010
 cargo run -p tgen-cli -- activity --days 30
+cargo run -p tgen-cli -- daemon ensure
+cargo run -p tgen-daemon -- status
 ```

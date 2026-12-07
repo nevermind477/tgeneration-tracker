@@ -46,4 +46,5 @@ cargo test --workspace
 cargo run -p tgen-cli -- doctor
 cargo run -p tgen-cli -- status --course c2026 --filter c2026
 cargo run -p tgen-cli -- deadlines --course c2026 --days 30
+cargo run -p tgen-cli -- daemon ensure
 ```

@@ -2549,6 +2549,7 @@ name = "tgen-daemon"
 version = "2.0.0-alpha.1"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
  "serde_json",
  "tgen-core",

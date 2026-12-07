@@ -129,8 +129,22 @@ enum Command {
         command: AuthCommand,
     },
 
+    /// Background daemon helpers.
+    Daemon {
+        #[command(subcommand)]
+        command: DaemonCommand,
+    },
+
     /// Print the resolved config.
     Config,
+}
+
+#[derive(Debug, Subcommand)]
+enum DaemonCommand {
+    /// Start tgen-daemon if it is not already running.
+    Ensure,
+    /// Print daemon state (requires a running daemon).
+    Status,
 }
 
 #[derive(Debug, Subcommand)]
@@ -239,6 +253,7 @@ async fn run() -> Result<()> {
             .await
         }
         Command::Auth { command } => auth_command(&paths, &config, command, cli.json).await,
+        Command::Daemon { command } => daemon_command(&paths, command, cli.json).await,
         Command::Config => print_config(&paths, &config, cli.json),
     }
 }
@@ -654,6 +669,7 @@ async fn sync(
     } else {
         let client = AlgoCoursesClient::new()?;
         let payload = client.standings(course, filter).await?;
+        db.save_standings_cache(course, filter, &payload)?;
         let mut ids: Vec<i64> = payload
             .contests
             .into_iter()
@@ -662,6 +678,21 @@ async fn sync(
         ids.sort_unstable();
         ids
     };
+
+    let deadline_client = AlgoCoursesClient::new()?;
+    match deadline_client.deadlines(course).await {
+        Ok(deadlines) => {
+            let saved = db.save_deadlines(course, &deadlines)?;
+            if !json_output {
+                println!("deadlines: {saved} saved");
+            }
+        }
+        Err(error) => {
+            if !json_output {
+                eprintln!("warning: deadlines not synced: {error}");
+            }
+        }
+    }
 
     if contest_ids.is_empty() {
         bail!("в таблице нет контестов; укажи --contest");
@@ -966,6 +997,61 @@ async fn auth_command(
             );
             Ok(())
         }
+    }
+}
+
+async fn daemon_command(paths: &Paths, command: DaemonCommand, _json_output: bool) -> Result<()> {
+    #[cfg(unix)]
+    {
+        match command {
+            DaemonCommand::Ensure => {
+                let socket = paths.socket_file();
+                if tokio::net::UnixStream::connect(&socket).await.is_ok() {
+                    println!("daemon already running: {}", socket.display());
+                    return Ok(());
+                }
+                let exe = std::env::current_exe()?;
+                let sibling = exe.parent().map(|dir| dir.join("tgen-daemon"));
+                let daemon = sibling
+                    .filter(|path| path.exists())
+                    .unwrap_or_else(|| std::path::PathBuf::from("tgen-daemon"));
+                std::process::Command::new(&daemon)
+                    .arg("run")
+                    .stdin(std::process::Stdio::null())
+                    .stdout(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .spawn()
+                    .with_context(|| format!("start {}", daemon.display()))?;
+                for _ in 0..20 {
+                    tokio::time::sleep(Duration::from_millis(150)).await;
+                    if tokio::net::UnixStream::connect(&socket).await.is_ok() {
+                        println!("daemon started: {}", socket.display());
+                        return Ok(());
+                    }
+                }
+                bail!("daemon did not start; check tgen-daemon manually")
+            }
+            DaemonCommand::Status => {
+                let exe = std::env::current_exe()?;
+                let sibling = exe.parent().map(|dir| dir.join("tgen-daemon"));
+                let daemon = sibling
+                    .filter(|path| path.exists())
+                    .unwrap_or_else(|| std::path::PathBuf::from("tgen-daemon"));
+                let status = std::process::Command::new(&daemon)
+                    .arg("status")
+                    .status()
+                    .with_context(|| format!("run {}", daemon.display()))?;
+                if !status.success() {
+                    bail!("daemon status failed");
+                }
+                Ok(())
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (paths, command);
+        bail!("daemon is Unix-only in the current build")
     }
 }
 
