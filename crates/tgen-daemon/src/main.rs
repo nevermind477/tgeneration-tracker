@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs::OpenOptions;
 use std::process::ExitCode;
 
@@ -8,7 +8,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use tgen_core::auth::AuthState;
 use tgen_core::config::Config;
-use tgen_core::db::{DailyActivity, Database};
+use tgen_core::db::{DailyActivity, Database, DeadlineRow};
 use tgen_core::paths::Paths;
 use tgen_core::stats;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -204,14 +204,24 @@ fn build_state() -> Result<Value> {
         db.ensure_account(&config.account.profile, "ejudge", &login, None)
             .ok()
     });
-    let personal = db
+    let standings = db.as_ref().and_then(|db| {
+        db.load_standings_cache(&config.account.course, &config.account.filter)
+            .ok()
+            .flatten()
+    });
+    let personal = standings
         .as_ref()
-        .and_then(|db| {
-            db.load_standings_cache(&config.account.course, &config.account.filter)
-                .ok()
-                .flatten()
+        .and_then(|payload| stats::student_summary(payload, &config.account.student));
+    let contest_totals: HashMap<i64, usize> = standings
+        .as_ref()
+        .map(|payload| {
+            payload
+                .contests
+                .iter()
+                .map(|contest| (contest.contest_id, contest.problems.len()))
+                .collect()
         })
-        .and_then(|payload| stats::student_summary(&payload, &config.account.student));
+        .unwrap_or_default();
     let today = chrono::Local::now().date_naive();
     let streak = db
         .as_ref()
@@ -221,10 +231,11 @@ fn build_state() -> Result<Value> {
         .and_then(|db| account_id.and_then(|id| db.daily_activity(id, 30).ok()))
         .unwrap_or_default();
     let heatmap = build_heatmap(&activity, 182);
-    let deadlines = db
+    let raw_deadlines = db
         .as_ref()
         .and_then(|db| db.upcoming_deadlines(14).ok())
         .unwrap_or_default();
+    let deadlines = group_deadlines(&raw_deadlines, account_id, db.as_ref(), &contest_totals);
     let recent_runs = db
         .as_ref()
         .and_then(|db| account_id.and_then(|id| db.recent_runs(id, 5).ok()))
@@ -259,6 +270,63 @@ fn build_state() -> Result<Value> {
         "sync": config.sync,
         "notifications": config.notifications,
     }))
+}
+
+struct DeadlineGroup {
+    due_at: Option<String>,
+    due_raw: String,
+    contest_ids: Vec<i64>,
+    titles: Vec<String>,
+}
+
+fn group_deadlines(
+    rows: &[DeadlineRow],
+    account_id: Option<i64>,
+    db: Option<&Database>,
+    contest_totals: &HashMap<i64, usize>,
+) -> Vec<Value> {
+    let mut groups: BTreeMap<String, DeadlineGroup> = BTreeMap::new();
+    for row in rows {
+        let total = contest_totals.get(&row.contest_id).copied().unwrap_or(0);
+        let solved = db
+            .and_then(|db| {
+                account_id
+                    .and_then(|account| db.solved_count_for_contest(account, row.contest_id).ok())
+            })
+            .unwrap_or(0);
+        if total > 0 && solved >= total as i64 {
+            continue;
+        }
+        let key = row
+            .due_at
+            .clone()
+            .unwrap_or_else(|| format!("raw:{}", row.due_raw));
+        let entry = groups.entry(key).or_insert_with(|| DeadlineGroup {
+            due_at: row.due_at.clone(),
+            due_raw: row.due_raw.clone(),
+            contest_ids: Vec::new(),
+            titles: Vec::new(),
+        });
+        if !entry.contest_ids.contains(&row.contest_id) {
+            entry.contest_ids.push(row.contest_id);
+        }
+        if !entry.titles.contains(&row.title) {
+            entry.titles.push(row.title.clone());
+        }
+    }
+
+    groups
+        .into_values()
+        .map(|group| {
+            json!({
+                "title": group.titles.join(" • "),
+                "titles": group.titles,
+                "contest_ids": group.contest_ids,
+                "due_at": group.due_at,
+                "due_raw": group.due_raw,
+            })
+        })
+        .collect()
 }
 
 fn build_heatmap(activity: &[DailyActivity], days: i64) -> Value {

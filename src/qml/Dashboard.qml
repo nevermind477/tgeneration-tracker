@@ -350,7 +350,7 @@ FloatingWindow {
                 anchors.left: parent.left
                 anchors.leftMargin: Style.space(10)
                 anchors.verticalCenter: parent.verticalCenter
-                text: modelData.contest_id + " • " + modelData.title
+                text: (modelData.contest_ids ? modelData.contest_ids.join(", ") : modelData.contest_id) + " • " + modelData.title
                 color: win.fg
                 font.family: Style.font.family
                 font.pixelSize: Style.font.bodySmall

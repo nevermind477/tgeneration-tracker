@@ -488,6 +488,15 @@ impl Database {
         Ok(count)
     }
 
+    pub fn solved_count_for_contest(&self, account_id: i64, contest_id: i64) -> Result<i64> {
+        let count = self.conn.query_row(
+            "SELECT COUNT(*) FROM solved_tasks WHERE account_id = ?1 AND contest_id = ?2 AND first_ac_at IS NOT NULL",
+            params![account_id, contest_id],
+            |row| row.get(0),
+        )?;
+        Ok(count)
+    }
+
     pub fn save_standings_cache(
         &self,
         course: &str,
