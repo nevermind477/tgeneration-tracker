@@ -1,6 +1,6 @@
 # Omarchy UI v2
 
-Новый виджет — `src/qml/v2/`. Он не использует Python и HTTP.
+Новый виджет — `src/qml/`. Он не использует Python и HTTP.
 Данные приходят от `tgen-daemon` по NDJSON через
 `$XDG_RUNTIME_DIR/tgen/daemon.sock`.
 

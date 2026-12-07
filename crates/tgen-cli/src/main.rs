@@ -137,6 +137,13 @@ enum Command {
 
     /// Print the resolved config.
     Config,
+
+    /// Import dated solved tasks from the v1 SQLite database.
+    ImportV1 {
+        /// Path to v1 tracker.db.
+        #[arg(long)]
+        db: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -258,6 +265,7 @@ async fn run() -> Result<()> {
         Command::Auth { command } => auth_command(&paths, &config, command, cli.json).await,
         Command::Daemon { command } => daemon_command(&paths, command, cli.json).await,
         Command::Config => print_config(&paths, &config, cli.json),
+        Command::ImportV1 { db } => import_v1(&paths, &config, db, cli.json),
     }
 }
 
@@ -1125,6 +1133,39 @@ async fn daemon_command(paths: &Paths, command: DaemonCommand, _json_output: boo
         let _ = (paths, command);
         bail!("daemon is Unix-only in the current build")
     }
+}
+
+fn import_v1(
+    paths: &Paths,
+    config: &Config,
+    v1_db: Option<PathBuf>,
+    json_output: bool,
+) -> Result<()> {
+    let profile = config.account.profile.as_str();
+    let db = Database::open(paths)?;
+    let account_id = db.ensure_account(profile, "ejudge", "v1-import", None)?;
+    let path = v1_db.unwrap_or_else(|| {
+        std::path::PathBuf::from(std::env::var("HOME").unwrap_or_else(|_| ".".to_string()))
+            .join(".local/share/tgeneration-tracker/tracker.db")
+    });
+    let imported = db
+        .import_v1_solved_tasks(account_id, &path)
+        .with_context(|| format!("import {}", path.display()))?;
+    if json_output {
+        print_json(&json!({
+            "ok": true,
+            "source": path,
+            "imported": imported,
+            "account_id": account_id,
+        }))?;
+    } else {
+        println!(
+            "imported {imported} dated solved tasks from {}",
+            path.display()
+        );
+        println!("run `tgen daemon ensure` or restart the daemon to refresh the heatmap");
+    }
+    Ok(())
 }
 
 fn print_config(paths: &Paths, config: &Config, json_output: bool) -> Result<()> {

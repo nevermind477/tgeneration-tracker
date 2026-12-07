@@ -9,15 +9,15 @@ Rectangle {
   implicitWidth: Math.max(88, textItem.implicitWidth + Style.space(20))
   implicitHeight: Style.space(30)
   radius: Style.cornerRadius
-  color: mouse.containsMouse ? Commons.Color.accent : Util.alpha(Commons.Color.foreground, 0.08)
+  color: mouse.containsMouse ? Color.accent : Util.alpha(Color.foreground, 0.08)
   border.width: 1
-  border.color: Util.alpha(Commons.Color.foreground, 0.16)
+  border.color: Util.alpha(Color.foreground, 0.16)
 
   Text {
     id: textItem
     anchors.centerIn: parent
     text: root.label
-    color: mouse.containsMouse ? Commons.Color.background : Commons.Color.foreground
+    color: mouse.containsMouse ? Color.background : Color.foreground
     font.family: Style.font.family
     font.pixelSize: Style.font.bodySmall
     font.bold: true

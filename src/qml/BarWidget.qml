@@ -5,29 +5,52 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Top bar integration for T-Generation Tracker.
-// Renders a minimalist theme-adaptive icon in Omarchy's top bar, exposes a
-// tooltip with current rank and win streak (or status indicator when not loaded),
-// and opens the compact popup or expanded analytics window.
+// Omarchy bar widget for tgen-daemon. Thin client only.
 BarWidget {
   id: root
   moduleName: "community.tgeneration-tracker"
 
-  readonly property string pluginDir: decodeURIComponent(
-    String(Qt.resolvedUrl("../..")).replace(/^file:\/\//, "").replace(/\/$/, ""))
-
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
-  readonly property bool popoutSwitchClosing: panelLoader.item ? panelLoader.item.popoutSwitchClosing === true : false
+
+  readonly property var nextDeadline: service.nextDeadline
+  readonly property string computedTooltip: {
+    if (service.error !== "" && !service.ready) return "T-Generation Tracker\n" + service.error
+    if (!service.ready) return "T-Generation Tracker — подключение к daemon..."
+    var place = service.personal && service.personal.place ? "#" + service.personal.place : "#—"
+    var total = service.personal && service.personal.total_participants
+      ? "/" + service.personal.total_participants : ""
+    var score = service.personal && service.personal.score !== undefined
+      ? service.personal.score + " б." : ""
+    var streakDays = service.streak && service.streak.current !== undefined
+      ? service.streak.current : 0
+    var deadline = ""
+    if (nextDeadline) {
+      deadline = "\nДедлайн: " + service.formatDeadline(nextDeadline.due_at)
+        + " • " + nextDeadline.title
+    }
+    var method = service.authenticated ? "" : "\nВход: " + service.authMethod
+    return "T-Generation Tracker\nМесто: " + place + total + " • " + score
+      + "\nВинстрик: " + streakDays + " дн." + deadline + method
+  }
+
+  readonly property bool showAttentionDot: !service.ready || service.error !== ""
+    || !service.authenticated || (nextDeadline && service.isDeadlineUrgent(nextDeadline))
+  readonly property color dotColor: {
+    if (!service.ready) return Color.muted
+    if (service.error !== "") return Color.urgent
+    if (!service.authenticated) return Color.accent
+    if (nextDeadline && service.isDeadlineUrgent(nextDeadline)) return Color.urgent
+    return Color.accent
+  }
+
 
   function injectTargets() {
     if (panelLoader.item) {
-      var target = panelLoader.item
-      if ("bar" in target) target.bar = root.bar
-      if ("settings" in target) target.settings = root.settings
-      if ("anchorItem" in target) target.anchorItem = button
-      if ("hostWidget" in target) target.hostWidget = root
-      if ("service" in target) target.service = service
-      if ("expandedWindow" in target) target.expandedWindow = expandedLoader.item
+      panelLoader.item.bar = root.bar
+      panelLoader.item.anchorItem = button
+      panelLoader.item.hostWidget = root
+      panelLoader.item.service = service
+      panelLoader.item.expandedWindow = expandedLoader.item
     }
     if (expandedLoader.item) {
       expandedLoader.item.service = service
@@ -35,11 +58,14 @@ BarWidget {
     }
   }
 
+  onBarChanged: injectTargets()
+  onSettingsChanged: injectTargets()
+
+  implicitWidth: Style.bar.iconSlot
+  implicitHeight: Style.bar.iconSlot
+
+
   function open() {
-    if (service.settings && service.settings.default_view_mode === "expanded" && !service.setupRequired) {
-      openExpanded("overview")
-      return
-    }
     if (panelLoader.item && panelLoader.item.open) panelLoader.item.open()
   }
 
@@ -48,69 +74,27 @@ BarWidget {
   }
 
   function togglePanel() {
-    if (root.opened) {
-      close()
-    } else if (service.settings && service.settings.default_view_mode === "expanded" && !service.setupRequired) {
-      openExpanded("overview")
-    } else if (panelLoader.item && panelLoader.item.toggle) {
-      panelLoader.item.toggle()
-    }
+    if (root.opened) close()
+    else if (panelLoader.item && panelLoader.item.toggle) panelLoader.item.toggle()
   }
 
-  function openExpanded(tabName, selectedDate) {
+  function openExpanded(tabName) {
     close()
-    if (!expandedLoader.item) return
-    expandedLoader.item.showTab(tabName || "overview", selectedDate || "")
-  }
-
-  function closeForPopoutSwitch() {
-    if (panelLoader.item && panelLoader.item.closeForPopoutSwitch)
-      panelLoader.item.closeForPopoutSwitch()
+    if (expandedLoader.item) expandedLoader.item.showTab(tabName || "overview")
   }
 
   function refresh() {
-    service.refresh(true)
+    service.refresh()
   }
-
-  readonly property string computedTooltip: {
-    if (!service.ready && service.loading) return "T-Generation Tracker — Загрузка данных..."
-    if (service.setupRequired) return "T-Generation Tracker — Нажмите для настройки"
-    if (!service.studentFound) {
-      return service.errorMessage !== ""
-        ? "T-Generation Tracker — Данные не загружены"
-        : "T-Generation Tracker — Нажмите для выбора ученика"
-    }
-    var place = service.personal && service.personal.place ? "#" + service.personal.place : "#—"
-    var total = service.personal && service.personal.total_participants ? "/" + service.personal.total_participants : ""
-    var score = service.personal && service.personal.official_score !== undefined ? service.personal.official_score + " б." : ""
-    var streakDays = service.streak && service.streak.current_streak !== undefined ? service.streak.current_streak : 0
-    var statusTag = service.offline ? " (офлайн)" : ""
-    return "T-Generation Tracker" + statusTag + "\nМесто: " + place + total + " • " + score + "\nВинстрик: " + streakDays + " дн."
-  }
-
-  readonly property bool showAttentionDot: !service.ready || service.setupRequired || !service.studentFound || service.offline
-  readonly property color dotColor: {
-    if (!service.ready || service.loading) return Commons.Color.muted
-    if (service.setupRequired || !service.studentFound) return Commons.Color.accent
-    if (service.offline) return root.bar ? root.bar.urgent : Commons.Color.urgent
-    return Commons.Color.accent
-  }
-
-  implicitWidth: button.implicitWidth
-  implicitHeight: button.implicitHeight
-
-  onBarChanged: injectTargets()
-  onSettingsChanged: injectTargets()
 
   TrackerService {
     id: service
-    pluginDir: root.pluginDir
   }
 
   Loader {
     id: panelLoader
     active: true
-    source: Qt.resolvedUrl("TrackerPanel.qml")
+    source: Qt.resolvedUrl("Panel.qml")
     visible: false
     onLoaded: {
       root.injectTargets()
@@ -121,7 +105,7 @@ BarWidget {
   Loader {
     id: expandedLoader
     active: true
-    source: Qt.resolvedUrl("ExpandedWindow.qml")
+    source: Qt.resolvedUrl("Dashboard.qml")
     visible: false
     onLoaded: {
       root.injectTargets()
@@ -136,8 +120,9 @@ BarWidget {
     function show(): void { root.open() }
     function hide(): void { root.close() }
     function toggle(): void { root.togglePanel() }
-    function refresh(): void { root.broadcast("refresh") }
+    function refresh(): void { root.refresh() }
     function expand(): void { root.openExpanded("overview") }
+    function activity(): void { root.openExpanded("activity") }
   }
 
   BarIconButton {
@@ -160,27 +145,23 @@ BarWidget {
       y: Math.round((parent.height - height) / 2) + Style.space(1)
       scale: button.pressScale
       antialiasing: true
-
-      readonly property color fg: button.active && button.useActiveColor ? button.activeColor : button.foreground
-      readonly property real iconOpacity: service.studentFound ? 0.95 : 0.65
-
+      readonly property color fg: button.active && button.useActiveColor
+        ? button.activeColor : Color.foreground
+      readonly property real iconOpacity: root.service && root.service.ready ? 0.95 : 0.65
       onFgChanged: requestPaint()
       onIconOpacityChanged: requestPaint()
       onWidthChanged: requestPaint()
       onHeightChanged: requestPaint()
-
+      Component.onCompleted: requestPaint()
       onPaint: {
         var ctx = getContext("2d")
         ctx.reset()
         ctx.clearRect(0, 0, width, height)
-
         var sx = width / 16.0
         var sy = height / 16.0
         ctx.save()
         ctx.scale(sx, sy)
         ctx.globalAlpha = iconOpacity
-
-        // Shield silhouette (T-Generation style)
         ctx.fillStyle = fg
         ctx.beginPath()
         ctx.moveTo(3.2, 1.5)
@@ -193,19 +174,13 @@ BarWidget {
         ctx.quadraticCurveTo(1.7, 1.5, 3.2, 1.5)
         ctx.closePath()
         ctx.fill()
-
-        // Bold geometric "T" cutout
         ctx.globalCompositeOperation = "destination-out"
         ctx.fillStyle = "#000000"
-        // Top crossbar
         ctx.fillRect(4.4, 4.3, 7.2, 2.2)
-        // Vertical stem
         ctx.fillRect(6.9, 6.2, 2.2, 5.7)
-
         ctx.restore()
       }
     }
-
     onPressed: function(b) {
       if (b === Qt.MiddleButton) root.refresh()
       else if (b === Qt.RightButton) root.openExpanded("overview")

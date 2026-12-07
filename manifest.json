@@ -10,7 +10,7 @@
     "bar-widget"
   ],
   "entryPoints": {
-    "barWidget": "src/qml/v2/BarWidget.qml"
+    "barWidget": "src/qml/BarWidget.qml"
   },
   "barWidget": {
     "displayName": "T-Generation Tracker",

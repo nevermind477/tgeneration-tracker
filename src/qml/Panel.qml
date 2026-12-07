@@ -16,10 +16,10 @@ Item {
 
   property bool _open: false
   readonly property bool opened: _open
-  readonly property color fg: Commons.Color.popups.text
+  readonly property color fg: Color.popups.text
   readonly property color dimFg: Qt.rgba(fg.r, fg.g, fg.b, 0.62)
-  readonly property color accent: Commons.Color.accent
-  readonly property color urgent: Commons.Color.urgent
+  readonly property color accent: Color.accent
+  readonly property color urgent: Color.urgent
 
   function open() { _open = true }
   function close() { _open = false }
@@ -59,11 +59,11 @@ Item {
           width: Style.space(26)
           height: width
           radius: width / 2
-          color: Commons.Color.accent
+          color: Color.accent
           Text {
             anchors.centerIn: parent
             text: "T"
-            color: Commons.Color.background
+            color: Color.background
             font.family: Style.font.family
             font.pixelSize: Style.font.body
             font.bold: true
@@ -97,9 +97,9 @@ Item {
           implicitWidth: statusText.implicitWidth + Style.space(12)
           implicitHeight: Style.space(22)
           radius: height / 2
-          color: Util.alpha(Commons.Color.foreground, 0.08)
+          color: Util.alpha(Color.foreground, 0.08)
           border.width: 1
-          border.color: root.service && root.service.error !== "" ? root.urgent : Commons.Color.muted
+          border.color: root.service && root.service.error !== "" ? root.urgent : Color.muted
           Text {
             id: statusText
             anchors.centerIn: parent
@@ -116,7 +116,7 @@ Item {
       Rectangle {
         width: parent.width
         height: 1
-        color: Commons.Color.muted
+        color: Color.muted
         opacity: 0.35
       }
 
@@ -149,6 +149,21 @@ Item {
       }
 
       Text {
+        text: "АКТИВНОСТЬ • 6 МЕСЯЦЕВ"
+        color: root.dimFg
+        font.family: Style.font.family
+        font.pixelSize: Style.font.caption
+        font.bold: true
+      }
+      Heatmap {
+        weeks: root.service ? root.service.heatmap.weeks : []
+        maxWeeks: 27
+        cellSize: 7
+        gap: 2
+        showHover: false
+      }
+
+      Text {
         text: "БЛИЖАЙШИЕ ДЕДЛАЙНЫ"
         color: root.dimFg
         font.family: Style.font.family
@@ -160,16 +175,16 @@ Item {
         width: parent.width
         spacing: Style.space(4)
         Repeater {
-          model: root.service ? root.service.deadlines.slice(0, 3) : []
+          model: root.service ? root.service.deadlines.slice(0, 1) : []
           Rectangle {
             required property var modelData
             width: parent.width
             height: Style.space(34)
             radius: Style.cornerRadius
-            color: Util.alpha(Commons.Color.foreground, 0.08)
+            color: Util.alpha(Color.foreground, 0.08)
             border.width: 1
             border.color: root.service && root.service.isDeadlineUrgent(modelData)
-              ? root.urgent : Commons.Color.muted
+              ? root.urgent : Color.muted
             Text {
               anchors.left: parent.left
               anchors.leftMargin: Style.space(8)
@@ -215,13 +230,13 @@ Item {
         width: parent.width
         spacing: Style.space(4)
         Repeater {
-          model: root.service ? root.service.recentRuns.slice(0, 3) : []
+          model: root.service ? root.service.recentRuns.slice(0, 1) : []
           Rectangle {
             required property var modelData
             width: parent.width
             height: Style.space(30)
             radius: Style.cornerRadius
-            color: Util.alpha(Commons.Color.foreground, 0.08)
+            color: Util.alpha(Color.foreground, 0.08)
             Text {
               anchors.left: parent.left
               anchors.leftMargin: Style.space(8)

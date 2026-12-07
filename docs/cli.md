@@ -18,7 +18,8 @@ tgen [--json] [--course c2026] [--filter c2026] <command>
 | `tgen auth create-api-key --contest ID` | создать API key из SID-сессии |
 | `tgen auth logout` | удалить сессии/ключи |
 | `tgen submissions [--contest ID]` | live-список посылок ejudge |
-| `tgen sync [--contest ID]` | сохранить посылки в SQLite |
+| `tgen sync [--contest ID]` | сохранить посылки в SQLite (публичные данные — без auth) |
+| `tgen import-v1 [--db PATH]` | импортировать датированные задачи из v1 tracker.db |
 | `tgen activity [--days N]` | heatmap-данные + streak из SQLite |
 | `tgen streak` | текущий/макс. streak |
 | `tgen show RUN_ID [--contest ID] [--source]` | детали посылки |

@@ -1,351 +1,455 @@
 import QtQuick
+import Quickshell
+import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
-import "components"
 
-// Overview & Progress Dynamics tab inside ExpandedWindow.
-Flickable {
-  id: root
-
+// Expanded v2 dashboard. Data comes from tgen-daemon, not from Python/HTTP.
+FloatingWindow {
+  id: win
   property var service: null
-  signal openTabRequested(string tabName)
+  property var hostWidget: null
+  property string activeTab: "overview"
 
-  readonly property color fg: Commons.Color.foreground
+  title: "T-Generation Tracker"
+  color: Color.background
+  implicitWidth: 980
+  implicitHeight: 660
+  minimumSize: Qt.size(620, 440)
+  visible: false
+
+  readonly property color fg: Color.foreground
   readonly property color dimFg: Qt.rgba(fg.r, fg.g, fg.b, 0.62)
-  readonly property color accent: Commons.Color.accent
+  readonly property color accent: Color.accent
+  readonly property color urgent: Color.urgent
 
-  contentHeight: col.implicitHeight + Style.space(12)
-  clip: true
-  boundsBehavior: Flickable.StopAtBounds
+  function showTab(tabName) {
+    activeTab = tabName || "overview"
+    visible = false
+    visible = true
+  }
 
-  Column {
-    id: col
-    width: root.width
+  function tabButton(label, id) {
+    return { label: label, id: id }
+  }
+
+  ColumnLayout {
+    anchors.fill: parent
+    anchors.margins: Style.space(18)
     spacing: Style.space(12)
 
-    readonly property var p: root.service ? root.service.personal : ({})
-    readonly property var st: root.service ? root.service.streak : ({})
-    readonly property var dyn: root.service ? root.service.dynamics : ({})
-
-    // Top 4 KPI cards
-    Row {
-      width: parent.width
+    RowLayout {
+      Layout.fillWidth: true
       spacing: Style.space(10)
 
-      StatCard {
-        width: (parent.width - Style.space(30)) / 4
+      ColumnLayout {
+        Layout.fillWidth: true
+        spacing: Style.space(2)
         Text {
-          text: "МЕСТО В ПАРАЛЛЕЛИ"
-          textFormat: Text.PlainText
+          text: "T-GENERATION TRACKER"
+          color: win.accent
           font.family: Style.font.family
           font.pixelSize: Style.font.caption
           font.bold: true
-          color: root.dimFg
         }
         Text {
-          text: col.p.place ? ("#" + col.p.place + " / " + col.p.total_participants) : "#—"
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.heading
-          font.bold: true
-          color: root.fg
-        }
-        Text {
-          text: "Выше: " + (col.p.participants_above !== undefined ? col.p.participants_above : 0)
-            + " • Ниже: " + (col.p.participants_below !== undefined ? col.p.participants_below : 0)
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-          color: root.dimFg
-        }
-      }
-
-      StatCard {
-        width: (parent.width - Style.space(30)) / 4
-        Text {
-          text: "БАЛЛЫ РЕЙТИНГА"
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-          font.bold: true
-          color: root.dimFg
-        }
-        Text {
-          text: col.p.official_score !== undefined ? String(col.p.official_score) : "0"
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.heading
-          font.bold: true
-          color: root.accent
-        }
-        Text {
-          text: col.p.participants_tied > 0 ? ("Ничья ещё с " + col.p.participants_tied) : "Уникальный балл"
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-          color: root.dimFg
-        }
-      }
-
-      StatCard {
-        width: (parent.width - Style.space(30)) / 4
-        Text {
-          text: "🔥 ВИНСТРИК"
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-          font.bold: true
-          color: root.dimFg
-        }
-        Text {
-          text: (col.st.current_streak !== undefined ? col.st.current_streak : 0) + " дн."
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.heading
-          font.bold: true
-          color: (col.st.current_streak || 0) > 0 ? root.accent : root.fg
-        }
-        Text {
-          text: "Рекорд: " + (col.st.max_streak || 0) + " дн. • Активных: " + (col.st.active_days || 0)
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-          color: root.dimFg
-        }
-      }
-
-      StatCard {
-        width: (parent.width - Style.space(30)) / 4
-        Text {
-          text: "РЕШЕНО ЗАДАЧ"
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-          font.bold: true
-          color: root.dimFg
-        }
-        Text {
-          text: (col.p.total_solved !== undefined ? col.p.total_solved : 0) + " / " + (col.p.total_problems || 0)
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.heading
-          font.bold: true
-          color: root.fg
-        }
-        Text {
-          text: (col.p.in_contest_solved || 0) + " в туре • " + (col.p.upsolving_solved || 0) + " дорешка"
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-          color: root.dimFg
-        }
-      }
-    }
-
-    // Nearest neighbors in rating
-    Row {
-      width: parent.width
-      spacing: Style.space(10)
-
-      StatCard {
-        width: (parent.width - Style.space(10)) / 2
-        Text {
-          text: "ОТСТАВАНИЕ ОТ БЛИЖАЙШЕГО СВЕРХУ"
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-          font.bold: true
-          color: root.dimFg
-        }
-        Text {
-          width: parent.width
+          Layout.fillWidth: true
           elide: Text.ElideRight
-          text: col.p.gap_to_above !== null && col.p.gap_to_above !== undefined
-            ? ("−" + col.p.gap_to_above + " б. от " + col.p.above_name + " (" + col.p.above_score + " б.)")
-            : "Вы на 1 месте!"
-          textFormat: Text.PlainText
+          text: win.service && win.service.studentName !== ""
+            ? win.service.studentName + "  •  " + win.service.course
+            : "Профиль не выбран"
+          color: win.fg
           font.family: Style.font.family
-          font.pixelSize: Style.font.body
-          color: root.fg
-        }
-      }
-
-      StatCard {
-        width: (parent.width - Style.space(10)) / 2
-        Text {
-          text: "ПРЕИМУЩЕСТВО НАД БЛИЖАЙШИМ СНИЗУ"
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
+          font.pixelSize: Style.font.title
           font.bold: true
-          color: root.dimFg
-        }
-        Text {
-          width: parent.width
-          elide: Text.ElideRight
-          text: col.p.lead_over_below !== null && col.p.lead_over_below !== undefined
-            ? ("+" + col.p.lead_over_below + " б. над " + col.p.below_name + " (" + col.p.below_score + " б.)")
-            : "Ниже никого нет"
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.body
-          color: root.fg
         }
       }
-    }
 
-    // Contest breakdown
-    StatCard {
-      width: parent.width
       Text {
-        text: "РЕЗУЛЬТАТЫ ПО КОНТЕСТАМ"
-        textFormat: Text.PlainText
+        text: win.service ? ("обновлено " + win.service.lastUpdated) : "--:--"
+        color: win.dimFg
         font.family: Style.font.family
         font.pixelSize: Style.font.caption
-        font.bold: true
-        color: root.dimFg
       }
+      ActionButton {
+        label: "Обновить"
+        onClicked: win.service.refresh()
+      }
+    }
 
-      Flow {
+    RowLayout {
+      Layout.fillWidth: true
+      spacing: Style.space(4)
+      Repeater {
+        model: [
+          { id: "overview", label: "Обзор" },
+          { id: "activity", label: "Активность" },
+          { id: "deadlines", label: "Дедлайны" },
+          { id: "runs", label: "Посылки" },
+          { id: "settings", label: "Настройки" }
+        ]
+        Rectangle {
+          required property var modelData
+          Layout.preferredWidth: tabText.implicitWidth + Style.space(20)
+          Layout.preferredHeight: Style.space(28)
+          radius: Style.cornerRadius
+          color: win.activeTab === modelData.id
+            ? Color.accent : Util.alpha(Color.foreground, 0.08)
+          border.width: 1
+          border.color: Util.alpha(Color.foreground, 0.16)
+          Text {
+            id: tabText
+            anchors.centerIn: parent
+            text: modelData.label
+            color: win.activeTab === modelData.id
+              ? Color.background : win.fg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            font.bold: true
+          }
+          MouseArea {
+            anchors.fill: parent
+            cursorShape: Qt.PointingHandCursor
+            onClicked: win.activeTab = modelData.id
+          }
+        }
+      }
+      Item { Layout.fillWidth: true }
+    }
+
+    Rectangle {
+      Layout.fillWidth: true
+      Layout.preferredHeight: 1
+      color: Color.muted
+      opacity: 0.35
+    }
+
+    Flickable {
+      Layout.fillWidth: true
+      Layout.fillHeight: true
+      clip: true
+      contentWidth: content.width
+      contentHeight: content.implicitHeight
+      boundsBehavior: Flickable.StopAtBounds
+
+      ColumnLayout {
+        id: content
         width: parent.width
-        spacing: Style.space(6)
-        Repeater {
-          model: col.p.contest_scores || []
-          BorderSurface {
-            required property var modelData
-            width: Math.max(Style.space(170), contestText.implicitWidth + Style.space(18))
-            height: Style.space(42)
-            radius: Style.cornerRadius
-            color: Style.normalFillFor(root.fg, root.accent)
-            borderSpec: Border.controlSpec("normal", root.fg, root.accent)
+        spacing: Style.space(12)
 
-            Column {
-              id: contestText
-              anchors.centerIn: parent
-              width: parent.width - Style.space(14)
-              Text {
-                width: parent.width
-                elide: Text.ElideRight
-                text: modelData.name
-                textFormat: Text.PlainText
-                font.family: Style.font.family
-                font.pixelSize: Style.font.caption
-                color: root.dimFg
+        // Overview
+        ColumnLayout {
+          visible: win.activeTab === "overview"
+          Layout.fillWidth: true
+          spacing: Style.space(10)
+
+          RowLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(8)
+            Kpi {
+              Layout.fillWidth: true
+              Layout.minimumWidth: 120
+              Layout.preferredHeight: Style.space(72)
+              label: "МЕСТО"
+              value: win.service && win.service.personal.place
+                ? "#" + win.service.personal.place : "#—"
+            }
+            Kpi {
+              Layout.fillWidth: true
+              Layout.minimumWidth: 120
+              Layout.preferredHeight: Style.space(72)
+              label: "БАЛЛЫ"
+              value: win.service && win.service.personal.score !== undefined
+                ? String(win.service.personal.score) : "—"
+            }
+            Kpi {
+              Layout.fillWidth: true
+              Layout.minimumWidth: 120
+              Layout.preferredHeight: Style.space(72)
+              label: "ВИНСТРИК"
+              value: win.service && win.service.streak.current !== undefined
+                ? win.service.streak.current + " дн." : "0 дн."
+              valueColor: win.accent
+            }
+            Kpi {
+              Layout.fillWidth: true
+              Layout.minimumWidth: 120
+              Layout.preferredHeight: Style.space(72)
+              label: "ЗАДАЧ"
+              value: win.service && win.service.streak.total_solved !== undefined
+                ? String(win.service.streak.total_solved) : "0"
+            }
+          }
+
+          Text {
+            text: "КАЛЕНДАРЬ АКТИВНОСТИ • 6 МЕСЯЦЕВ"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+          Flickable {
+            id: overviewHeatmapScroll
+            Layout.fillWidth: true
+            Layout.preferredHeight: overviewHeatmap.implicitHeight
+            contentWidth: overviewHeatmap.implicitWidth
+            contentHeight: overviewHeatmap.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            Heatmap {
+              id: overviewHeatmap
+              weeks: win.service ? win.service.heatmap.weeks : []
+              cellSize: 12
+              gap: 3
+              showHover: true
+            }
+          }
+
+          Text {
+            text: "БЛИЖАЙШИЕ ДЕДЛАЙНЫ"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+          ColumnLayout {
+            Layout.fillWidth: true
+            spacing: Style.space(4)
+            Repeater {
+              model: win.service ? win.service.deadlines.slice(0, 1) : []
+              Rectangle {
+                required property var modelData
+                Layout.fillWidth: true
+                Layout.preferredHeight: Style.space(34)
+                radius: Style.cornerRadius
+                color: Util.alpha(Color.foreground, 0.08)
+                border.width: 1
+                border.color: win.service.isDeadlineUrgent(modelData)
+                  ? win.urgent : Color.muted
+                Text {
+                  anchors.left: parent.left
+                  anchors.leftMargin: Style.space(8)
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: modelData.title
+                  color: win.fg
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.bodySmall
+                }
+                Text {
+                  anchors.right: parent.right
+                  anchors.rightMargin: Style.space(8)
+                  anchors.verticalCenter: parent.verticalCenter
+                  text: win.service.formatDeadline(modelData.due_at)
+                  color: win.service.isDeadlineUrgent(modelData) ? win.urgent : win.dimFg
+                  font.family: Style.font.family
+                  font.pixelSize: Style.font.caption
+                  font.bold: true
+                }
               }
+            }
+            Text {
+              visible: !win.service || win.service.deadlines.length === 0
+              text: "нет данных — выполни `tgen sync`"
+              color: win.dimFg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.bodySmall
+            }
+          }
+        }
+
+        // Activity
+        ColumnLayout {
+          visible: win.activeTab === "activity"
+          Layout.fillWidth: true
+          spacing: Style.space(8)
+          Text {
+            text: "КАЛЕНДАРЬ АКТИВНОСТИ • 6 МЕСЯЦЕВ"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+          Flickable {
+            id: heatmapScroll
+            Layout.fillWidth: true
+            Layout.preferredHeight: heatmap.implicitHeight
+            contentWidth: heatmap.implicitWidth
+            contentHeight: heatmap.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            Heatmap {
+              id: heatmap
+              weeks: win.service ? win.service.heatmap.weeks : []
+              cellSize: 12
+              gap: 3
+              showHover: true
+            }
+          }
+          RowLayout {
+            spacing: Style.space(4)
+            Text {
+              text: "меньше"
+              color: win.dimFg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+            Repeater {
+              model: [
+                Util.alpha(Color.foreground, 0.06),
+                Util.alpha(Color.accent, 0.28),
+                Util.alpha(Color.accent, 0.5),
+                Util.alpha(Color.accent, 0.72),
+                Util.alpha(Color.accent, 1.0)
+              ]
+              Rectangle {
+                required property var modelData
+                Layout.preferredWidth: 11
+                Layout.preferredHeight: 11
+                radius: 2
+                color: modelData
+              }
+            }
+            Text {
+              text: "больше"
+              color: win.dimFg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+            }
+            Item { Layout.fillWidth: true }
+            Text {
+              text: win.service
+                ? ("active " + win.service.streak.active_days + " дн. • solved "
+                   + win.service.streak.total_solved)
+                : ""
+              color: win.fg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              font.bold: true
+            }
+          }
+        }
+
+        // Deadlines
+        ColumnLayout {
+          visible: win.activeTab === "deadlines"
+          Layout.fillWidth: true
+          spacing: Style.space(4)
+          Repeater {
+            model: win.service ? win.service.deadlines : []
+            Rectangle {
+              required property var modelData
+              Layout.fillWidth: true
+              Layout.preferredHeight: Style.space(36)
+              radius: Style.cornerRadius
+              color: Util.alpha(Color.foreground, 0.08)
+              border.width: 1
+              border.color: win.service.isDeadlineUrgent(modelData)
+                ? win.urgent : Color.muted
               Text {
-                text: modelData.has_data ? ("Баллы в туре: " + modelData.score) : "Нет данных (не открыт)"
-                textFormat: Text.PlainText
+                anchors.left: parent.left
+                anchors.leftMargin: Style.space(10)
+                anchors.verticalCenter: parent.verticalCenter
+                text: modelData.contest_id + " • " + modelData.title
+                color: win.fg
                 font.family: Style.font.family
                 font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                anchors.right: parent.right
+                anchors.rightMargin: Style.space(10)
+                anchors.verticalCenter: parent.verticalCenter
+                text: win.service.formatDeadline(modelData.due_at)
+                color: win.service.isDeadlineUrgent(modelData) ? win.urgent : win.dimFg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
                 font.bold: true
-                color: modelData.has_data ? root.fg : root.dimFg
               }
             }
           }
         }
-      }
-    }
 
-    // Progress dynamics section
-    StatCard {
-      width: parent.width
+        // Runs
+        ColumnLayout {
+          visible: win.activeTab === "runs"
+          Layout.fillWidth: true
+          spacing: Style.space(4)
+          Repeater {
+            model: win.service ? win.service.recentRuns : []
+            Rectangle {
+              required property var modelData
+              Layout.fillWidth: true
+              Layout.preferredHeight: Style.space(32)
+              radius: Style.cornerRadius
+              color: Util.alpha(Color.foreground, 0.08)
+              Text {
+                anchors.left: parent.left
+                anchors.leftMargin: Style.space(10)
+                anchors.verticalCenter: parent.verticalCenter
+                text: "run " + modelData.run_id + " • contest " + modelData.contest_id
+                  + " • prob " + modelData.prob_id
+                color: win.fg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                anchors.right: parent.right
+                anchors.rightMargin: Style.space(10)
+                anchors.verticalCenter: parent.verticalCenter
+                text: modelData.verdict + (modelData.score !== null ? " • " + modelData.score : "")
+                color: win.service.verdictColor(modelData.verdict)
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+                font.bold: true
+              }
+            }
+          }
+          Text {
+            visible: !win.service || win.service.recentRuns.length === 0
+            text: "нет посылок — выполни `tgen sync`"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+          }
+        }
 
-      Row {
-        width: parent.width
-        spacing: Style.space(8)
-        Text {
-          width: parent.width - histBadge.width - Style.space(8)
-          text: "ДИНАМИКА ПРОГРЕССА"
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-          font.bold: true
-          color: root.dimFg
+        // Settings / diagnostics
+        ColumnLayout {
+          visible: win.activeTab === "settings"
+          Layout.fillWidth: true
+          spacing: Style.space(6)
+          Text {
+            text: "ПРОФИЛЬ"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+          Text {
+            text: win.service
+              ? ("студент: " + (win.service.studentName || "—")
+                 + "\nкурс: " + win.service.course + " / " + win.service.filter
+                 + "\nauth: " + win.service.authMethod
+                 + "\ndaemon: " + (win.service.error === "" ? "connected" : win.service.error))
+              : "service не подключён"
+            color: win.fg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+          }
+          Text {
+            text: "Настройки меняются через ~/.config/tgen/config.toml\n"
+              + "Синхронизация: tgen sync\n"
+              + "Вход: tgen auth login --contest 25010\n"
+              + "API key: tgen auth api-key"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+          }
         }
-        Text {
-          id: histBadge
-          text: col.dyn.snapshot_count ? ("Снимков: " + col.dyn.snapshot_count) : ""
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.caption
-          color: root.dimFg
-        }
-      }
 
-      Row {
-        width: parent.width
-        spacing: Style.space(12)
-
-        Text {
-          readonly property int sd: Number(col.dyn.score_delta || 0)
-          text: "Баллы за всё время наблюдений: " + (sd >= 0 ? "+" : "") + sd
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.bodySmall
-          color: root.fg
-        }
-        Text {
-          readonly property int rd: Number(col.dyn.rank_delta || 0)
-          text: "Изменение места: " + (rd > 0 ? ("▲ +" + rd) : (rd < 0 ? ("▼ " + rd) : "0"))
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.bodySmall
-          color: rd > 0 ? root.accent : root.fg
-        }
-        Text {
-          text: "За неделю: " + (col.dyn.week_score_delta !== null && col.dyn.week_score_delta !== undefined
-            ? ((col.dyn.week_score_delta >= 0 ? "+" : "") + col.dyn.week_score_delta + " б.") : "нет данных")
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.bodySmall
-          color: root.dimFg
-        }
-        Text {
-          text: "За месяц: " + (col.dyn.month_score_delta !== null && col.dyn.month_score_delta !== undefined
-            ? ((col.dyn.month_score_delta >= 0 ? "+" : "") + col.dyn.month_score_delta + " б.") : "нет данных")
-          textFormat: Text.PlainText
-          font.family: Style.font.family
-          font.pixelSize: Style.font.bodySmall
-          color: root.dimFg
-        }
-      }
-
-      Text {
-        visible: !col.dyn.has_enough_history && String(col.dyn.message || "") !== ""
-        width: parent.width
-        wrapMode: Text.WordWrap
-        text: String(col.dyn.message || "")
-        textFormat: Text.PlainText
-        font.family: Style.font.family
-        font.pixelSize: Style.font.bodySmall
-        color: root.accent
-      }
-
-      Row {
-        width: parent.width
-        spacing: Style.space(10)
-
-        LineChart {
-          width: (parent.width - Style.space(20)) / 3
-          title: "Баллы по времени"
-          series: col.dyn.points_series || []
-          emptyText: "Появится после 2+ дней снимков"
-        }
-        LineChart {
-          width: (parent.width - Style.space(20)) / 3
-          title: "Место в рейтинге (выше — лучше)"
-          series: col.dyn.rank_series || []
-          invertY: true
-          emptyText: "Появится после 2+ дней снимков"
-        }
-        LineChart {
-          width: (parent.width - Style.space(20)) / 3
-          title: "Решено задач по дням"
-          series: col.dyn.daily_solved_series || []
-          barMode: true
-          emptyText: "Пока нет отслеживаемых решений по дням"
-        }
+        Item { Layout.preferredHeight: Style.space(12) }
       }
     }
   }

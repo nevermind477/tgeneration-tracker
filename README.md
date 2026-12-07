@@ -75,6 +75,7 @@ tgen tasks --contest 25010
 
 tgen auth login --contest 25010          # SID+EJSID в keyring
 tgen sync --contest 25010                # посылки → SQLite
+tgen import-v1                           # история дат из v1 SQLite
 tgen activity --days 30
 tgen streak
 

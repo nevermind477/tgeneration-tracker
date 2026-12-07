@@ -1,12 +1,14 @@
+use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
+use chrono::{Datelike, Duration, Local, NaiveDate};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use tgen_core::auth::AuthState;
 use tgen_core::config::Config;
-use tgen_core::db::Database;
+use tgen_core::db::{DailyActivity, Database};
 use tgen_core::paths::Paths;
 use tgen_core::stats;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -218,6 +220,7 @@ fn build_state() -> Result<Value> {
         .as_ref()
         .and_then(|db| account_id.and_then(|id| db.daily_activity(id, 30).ok()))
         .unwrap_or_default();
+    let heatmap = build_heatmap(&activity, 182);
     let deadlines = db
         .as_ref()
         .and_then(|db| db.upcoming_deadlines(14).ok())
@@ -248,6 +251,7 @@ fn build_state() -> Result<Value> {
         "personal": personal,
         "streak": streak,
         "activity": activity,
+        "heatmap": heatmap,
         "deadlines": deadlines,
         "recent_runs": recent_runs,
         "run_count": run_count,
@@ -255,6 +259,66 @@ fn build_state() -> Result<Value> {
         "sync": config.sync,
         "notifications": config.notifications,
     }))
+}
+
+fn build_heatmap(activity: &[DailyActivity], days: i64) -> Value {
+    let today = Local::now().date_naive();
+    let start = today - Duration::days(days.saturating_sub(1));
+    let grid_start = start - Duration::days(i64::from(start.weekday().num_days_from_monday()));
+    let by_day: HashMap<NaiveDate, i64> = activity
+        .iter()
+        .map(|item| (item.date, item.solved))
+        .collect();
+
+    let mut weeks = Vec::new();
+    let mut cursor = grid_start;
+    let mut total = 0i64;
+    let mut max = 0i64;
+    while cursor <= today {
+        let mut cells = Vec::new();
+        for row in 0..7 {
+            let date = cursor + Duration::days(row);
+            let count = by_day.get(&date).copied().unwrap_or(0);
+            let in_range = date >= start && date <= today;
+            if in_range {
+                total += count;
+                max = max.max(count);
+            }
+            cells.push(json!({
+                "date": date.to_string(),
+                "count": count,
+                "level": heatmap_level(count),
+                "in_range": in_range,
+                "is_today": date == today,
+                "is_future": date > today,
+            }));
+        }
+        weeks.push(json!({ "days": cells }));
+        cursor += Duration::days(7);
+    }
+
+    json!({
+        "days": days,
+        "start": start.to_string(),
+        "end": today.to_string(),
+        "total": total,
+        "max": max,
+        "weeks": weeks,
+    })
+}
+
+fn heatmap_level(count: i64) -> i64 {
+    if count <= 0 {
+        0
+    } else if count >= 6 {
+        4
+    } else if count >= 4 {
+        3
+    } else if count >= 2 {
+        2
+    } else {
+        1
+    }
 }
 
 #[cfg(unix)]

@@ -615,6 +615,91 @@ impl Database {
         rows.collect::<std::result::Result<Vec<_>, _>>()
             .map_err(Into::into)
     }
+
+    /// Import dated solved tasks from a v1 `tracker.db`.
+    ///
+    /// v1 stored only `solved_date`, so we synthesize an accepted run at noon
+    /// local time. This preserves heatmap/streak history without inventing
+    /// timestamps at sub-day precision.
+    pub fn import_v1_solved_tasks(&self, account_id: i64, v1_db: &Path) -> Result<usize> {
+        let source =
+            Connection::open_with_flags(v1_db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut statement = source.prepare(
+            "SELECT contest_id, task_id, task_short, task_name, score, solved_date \
+             FROM solved_tasks WHERE solved_date IS NOT NULL AND solved_date <> ''",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, String>(5)?,
+            ))
+        })?;
+        let fetched_at = Utc::now().to_rfc3339();
+        let tx = self.conn.unchecked_transaction()?;
+        let mut imported = 0usize;
+        for row in rows {
+            let (contest_id, task_id, short, name, score, solved_date) = row?;
+            if solved_date.len() < 10 {
+                continue;
+            }
+            let date = &solved_date[..10];
+            let prob_id = stable_id(&format!("{contest_id}:{task_id}")) % 1_000_000_000;
+            let run_id = -(stable_id(&format!("v1:{contest_id}:{task_id}")) % 1_000_000_000) - 1;
+            let submitted_at = format!("{date}T12:00:00+03:00");
+            tx.execute(
+                r#"
+                INSERT INTO runs (
+                    account_id, contest_id, prob_id, run_id, submitted_at, submitted_date,
+                    status, verdict, score, fetched_at
+                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 8, 'Accepted', ?7, ?8)
+                ON CONFLICT(account_id, contest_id, run_id) DO NOTHING
+                "#,
+                params![
+                    account_id,
+                    contest_id,
+                    prob_id,
+                    run_id,
+                    submitted_at,
+                    date,
+                    score,
+                    fetched_at,
+                ],
+            )?;
+            tx.execute(
+                r#"
+                INSERT INTO solved_tasks (
+                    account_id, contest_id, prob_id, first_ac_at, best_score, attempts, is_baseline
+                ) VALUES (?1, ?2, ?3, ?4, ?5, 1, 0)
+                ON CONFLICT(account_id, contest_id, prob_id) DO UPDATE SET
+                    first_ac_at = COALESCE(solved_tasks.first_ac_at, excluded.first_ac_at),
+                    best_score = MAX(COALESCE(solved_tasks.best_score, 0), COALESCE(excluded.best_score, 0))
+                "#,
+                params![account_id, contest_id, prob_id, submitted_at, score],
+            )?;
+            let title = if name.is_empty() {
+                short
+            } else {
+                format!("{short}. {name}")
+            };
+            tracing::debug!(contest_id, title, date, "imported v1 solved task");
+            imported += 1;
+        }
+        tx.commit()?;
+        Ok(imported)
+    }
+}
+
+fn stable_id(value: &str) -> i64 {
+    let mut hash = 14_695_981_039_346_656_037u64;
+    for byte in value.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(1_099_511_628_211);
+    }
+    (hash & 0x7fff_ffff_ffff_ffff) as i64
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
