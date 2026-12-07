@@ -9,6 +9,9 @@ Item {
   visible: false
 
   readonly property string socketPath: (Quickshell.env("XDG_RUNTIME_DIR") || "/tmp") + "/tgen/daemon.sock"
+  readonly property string dataHome: Quickshell.env("XDG_DATA_HOME")
+    || ((Quickshell.env("HOME") || "") + "/.local/share")
+  readonly property string tgenBin: dataHome + "/tgen/bin/tgen"
 
   property bool ready: false
   property bool loading: true
@@ -140,7 +143,12 @@ Item {
   // the panel shows an error and the user can install the backend.
   Process {
     id: ensureProcess
-    command: ["sh", "-lc", "command -v tgen >/dev/null 2>&1 && tgen daemon ensure >/dev/null 2>&1 || true"]
+    command: [
+      "sh", "-lc",
+      "if [ -x \"$1\" ]; then \"$1\" daemon ensure >/dev/null 2>&1; " +
+      "elif command -v tgen >/dev/null 2>&1; then tgen daemon ensure >/dev/null 2>&1; fi",
+      "sh", root.tgenBin
+    ]
     running: false
     Component.onCompleted: running = true
   }

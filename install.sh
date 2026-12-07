@@ -35,9 +35,9 @@ USAGE
 done
 
 command -v omarchy >/dev/null 2>&1 || { echo "omarchy CLI not found" >&2; exit 1; }
-command -v python3 >/dev/null 2>&1 || { echo "python3 not found" >&2; exit 1; }
 
 omarchy plugin validate "${REPO_DIR}"
+"${REPO_DIR}/scripts/bootstrap.sh"
 
 if [[ ! -d "${REPO_DIR}/.git" ]]; then
   echo "Tip: for 'omarchy plugin add <git-url>', push this repository to GitHub."
@@ -59,7 +59,7 @@ stage_dir="${PLUGINS_DIR}/.${PLUGIN_ID}.stage.$$"
 rm -rf "${stage_dir}"
 mkdir -p "${stage_dir}"
 cp -a "${REPO_DIR}/manifest.json" "${REPO_DIR}/README.md" "${REPO_DIR}/LICENSE" "${REPO_DIR}/install.sh" "${REPO_DIR}/uninstall.sh" "${stage_dir}/"
-cp -a "${REPO_DIR}/src" "${REPO_DIR}/assets" "${REPO_DIR}/docs" "${stage_dir}/"
+cp -a "${REPO_DIR}/src" "${REPO_DIR}/assets" "${REPO_DIR}/docs" "${REPO_DIR}/scripts" "${stage_dir}/"
 if [[ -d "${REPO_DIR}/.git" ]]; then
   cp -a "${REPO_DIR}/.git" "${stage_dir}/.git"
 fi

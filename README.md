@@ -1,67 +1,132 @@
-# T-Generation Tracker
+# T-Generation Tracker v2
 
-> **v2 (Rust) в разработке.** Ветка `v2-rust`: `tgen` CLI + daemon + тонкий
-> Omarchy QML-виджет, позже Tauri 2 GUI. Уже работают public standings,
-> дедлайны, ejudge auth (keyring/API key), sync посылок в SQLite и streak.
-> План и документация: `docs/README.md`, `.opencode/plan/tgen-v2.md`.
-> v1 остаётся в `main`.
-
-Плагин для **Omarchy 4 / Quickshell (Qt 6 / QML)** (`aarch64` и `x86_64`), добавляющий в верхнюю панель трекер результатов, рейтинга, задач, Win Streak и GitHub-style Activity Heatmap по открытым данным [algocourses.ru](https://algocourses.ru).
+Rust-трекер для **Omarchy 4 / Quickshell**: место и баллы в параллели,
+дедлайны, история посылок, streak и activity heatmap по данным
+[algocourses.ru](https://algocourses.ru) и ejudge.
 
 **ID плагина:** `community.tgeneration-tracker`
+**Ветка:** `v2-rust` (v1 остаётся в `main`)
 
-## Возможности
+## Что уже работает
 
-- Иконка `T` в верхней панели с tooltip (место, баллы, винстрик) и индикатором состояния.
-- Компактная всплывающая панель и расширенное окно аналитики в цветах текущей темы Omarchy.
-- Поиск и подтверждение ученика по ФИО и параллели (`c2026`, `bs2026`, `b2026`, `xs2026`, `x2026`, `munic2026`) без логина и пароля.
-- Личный рейтинг с учётом ничьих, полная таблица участников, аналитика задач с процентом решивших и шкалой сложности.
-- Win Streak, GitHub-style Activity Heatmap (`3m` / `6m` / `1y` / `all`), локальный SQLite-кэш и автообновление.
+- Публичный рейтинг: место, баллы, топ, контесты, задачи.
+- Дедлайны с `/courses/{course}` и напоминания (CLI/daemon).
+- Ejudge auth: API key, login/password → SID+EJSID, keyring.
+- Синхронизация посылок в SQLite: `tgen sync`.
+- Streak и activity по реальному `run_time`, локальные даты.
+- Отправка решений из терминала/stdin, dry-run по умолчанию.
+- Тонкий Omarchy QML v2: bar, popover, expanded dashboard.
+- Rust daemon + NDJSON socket. **Без Python.**
 
-## Зависимости
+## Требования
 
-- **Omarchy 4.x** (Quickshell, Qt 6 / QML)
-- `python3` (только стандартная библиотека, без сторонних пакетов)
-- `git`, `jq` (стандартные зависимости `omarchy plugin`)
-- `libnotify` (`notify-send`, опционально — для уведомлений)
+- Omarchy 4 / Quickshell 0.3 (x86_64 или aarch64).
+- Rust stable (если ставишь из исходников) или готовый бинарь.
+- Secret Service (gnome-keyring/KWallet) для keyring — опционально.
+- ejudge-аккаунт — только для истории посылок и отправки.
+- `git`, `jq` (стандартные зависимости Omarchy plugin CLI).
 
-No `sudo` or `pkexec` is required.
+Никакого `sudo`/`pkexec` не требуется.
 
 ## Установка
 
-Через Omarchy Plugin Manager:
+### Omarchy plugin
 
 ```bash
-omarchy plugin add https://github.com/nevermind477/tgeneration-tracker.git --enable
-```
-
-Локально из клонированного репозитория:
-
-```bash
+git clone https://github.com/nevermind477/tgeneration-tracker.git
+cd tgeneration-tracker
+git checkout v2-rust
 ./install.sh --section right --yes
 ```
 
-## Обновление и удаление
+`install.sh` собирает `tgen`/`tgen-daemon` в `~/.local/share/tgen/bin`,
+проверяет manifest и включает виджет.
 
-Обновление:
-
-```bash
-omarchy plugin update community.tgeneration-tracker
-```
-
-Выключение и удаление:
+Если ставишь через `omarchy plugin add`, после клонирования выполни
+bootstrap вручную:
 
 ```bash
-omarchy plugin disable community.tgeneration-tracker
-omarchy plugin remove community.tgeneration-tracker --yes
+cd ~/.config/omarchy/plugins/community.tgeneration-tracker
+./scripts/bootstrap.sh
 ```
 
-Либо через скрипт удаления (опционально с флагом `--purge-data` для очистки SQLite-базы и настроек):
+### CLI из исходников
+
+```bash
+cargo install --locked --path crates/tgen-cli
+```
+
+Или собери локально:
+
+```bash
+./scripts/bootstrap.sh
+export PATH="$HOME/.local/share/tgen/bin:$PATH"
+```
+
+Упаковка AUR/Nix/Homebrew/deb/rpm/Scoop/WinGet — в разработке.
+
+## Быстрый старт
+
+```bash
+tgen doctor
+tgen status --course c2026 --filter c2026 --student 'Тимофей Вилков'
+tgen deadlines --course c2026 --days 30
+tgen tasks --contest 25010
+
+tgen auth login --contest 25010          # SID+EJSID в keyring
+tgen sync --contest 25010                # посылки → SQLite
+tgen activity --days 30
+tgen streak
+
+tgen submit main.cpp --contest 25010 --prob-id 1 --lang 1        # dry-run
+tgen submit main.cpp --contest 25010 --prob-id 1 --lang 1 --yes  # отправка
+```
+
+API key вместо пароля:
+
+```bash
+tgen auth api-key
+# или создать автоматически из SID-сессии:
+tgen auth create-api-key --contest 25010 --duration 30d
+```
+
+## Omarchy UI
+
+После установки:
+
+```bash
+tgen daemon ensure
+omarchy-shell shell rescanPlugins
+```
+
+В баре — shield/T, tooltip с местом/баллами/streak/дедлайном.
+ЛКМ — popover, ПКМ — expanded, средняя кнопка — refresh.
+
+## Документация
+
+- [docs/README.md](docs/README.md)
+- [Архитектура](docs/adr/0001-architecture.md)
+- [Авторизация](docs/auth.md)
+- [CLI](docs/cli.md)
+- [Ejudge protocol](docs/protocol/ejudge.md)
+- [Algocourses protocol](docs/protocol/algocourses.md)
+- [Omarchy UI v2](docs/ui/omarchy-integration.md)
+- [Legacy audit](docs/legacy-audit.md)
+
+## Безопасность
+
+- Секреты — keyring/env, не в БД и не в git.
+- `--insecure-store` — только осознанный fallback (0600).
+- Капча algocourses не обходится; только свой аккаунт.
+- `tgen submit` без `--yes` ничего не отправляет.
+
+## Удаление
 
 ```bash
 ./uninstall.sh
+./uninstall.sh --purge-data   # удалить ~/.config/tgen и ~/.local/share/tgen
 ```
 
 ## Лицензия
 
-Распространяется под лицензией [MIT](LICENSE).
+MIT.

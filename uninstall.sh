@@ -38,7 +38,8 @@ omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 
 if (( PURGE_DATA )); then
   rm -rf "${HOME}/.config/tgeneration-tracker" "${HOME}/.local/share/tgeneration-tracker"
+  rm -rf "${HOME}/.config/tgen" "${HOME}/.local/share/tgen"
   echo "Removed plugin and local tracker data."
 else
-  echo "Removed plugin ${PLUGIN_ID}. Local SQLite history preserved at ~/.local/share/tgeneration-tracker."
+  echo "Removed plugin ${PLUGIN_ID}. Local data preserved at ~/.config/tgen and ~/.local/share/tgen."
 fi
