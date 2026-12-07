@@ -244,6 +244,41 @@ impl EjudgeClient {
         parse_created_api_key(&body)
     }
 
+    /// `GET ?action=view-source&run_id=..` and extract the `<pre>` block.
+    pub async fn view_source(&self, run_id: i64) -> Result<String> {
+        let url = self.action_url(
+            "view-source",
+            Some(("run_id".to_string(), run_id.to_string())),
+        )?;
+        let response = self
+            .http
+            .get(url)
+            .headers(self.auth_headers()?)
+            .send()
+            .await?;
+        let status = response.status();
+        let body = response.text().await?;
+        if !status.is_success() {
+            return Err(Error::Auth(format!(
+                "view-source failed with HTTP {status}"
+            )));
+        }
+        let document = Html::parse_document(&body);
+        let selector = Selector::parse("pre")
+            .map_err(|error| Error::Parse(format!("invalid pre selector: {error:?}")))?;
+        let source = document
+            .select(&selector)
+            .map(|element| element.text().collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if source.trim().is_empty() {
+            return Err(Error::Auth(
+                "source is not available or hidden by the contest".to_string(),
+            ));
+        }
+        Ok(source)
+    }
+
     /// Submit a source file through the classic multipart form.
     pub async fn submit(
         &self,

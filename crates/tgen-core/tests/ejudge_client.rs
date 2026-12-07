@@ -111,6 +111,27 @@ async fn login_json_posts_credentials_and_parses_result() {
 }
 
 #[tokio::test]
+async fn view_source_extracts_pre_block() {
+    let server = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/cgi-bin/new-client"))
+        .and(query_param("action", "view-source"))
+        .and(query_param("run_id", "1001"))
+        .and(header("authorization", "Bearer AQAAtest-key"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_string("<html><pre>int main() { return 0; }</pre></html>"),
+        )
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let client = EjudgeClient::with_bearer_base(25010, server.uri(), "test-key").expect("client");
+    let source = client.view_source(1001).await.expect("source");
+    assert!(source.contains("int main"));
+}
+
+#[tokio::test]
 async fn login_json_surfaces_permission_denied() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

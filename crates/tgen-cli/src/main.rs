@@ -538,7 +538,12 @@ async fn show(
     println!("run {run_id} (contest {contest_id})");
     println!("{}", serde_json::to_string_pretty(&result)?);
     if source {
-        println!("\nисточник: ejudge view-source пока не реализован в этой версии");
+        match client.view_source(run_id).await {
+            Ok(text) => {
+                println!("\n--- source ---\n{text}");
+            }
+            Err(error) => println!("\nисточник недоступен: {error}"),
+        }
     }
     Ok(())
 }
