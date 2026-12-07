@@ -1,8 +1,10 @@
 # T-Generation Tracker
 
 > **v2 (Rust) в разработке.** Ветка `v2-rust`: `tgen` CLI + daemon + тонкий
-> Omarchy QML-виджет, позже Tauri 2 GUI. План: `docs/README.md`,
-> `.opencode/plan/tgen-v2.md`. v1 остаётся в `main`.
+> Omarchy QML-виджет, позже Tauri 2 GUI. Уже работают public standings,
+> дедлайны, ejudge auth (keyring/API key), sync посылок в SQLite и streak.
+> План и документация: `docs/README.md`, `.opencode/plan/tgen-v2.md`.
+> v1 остаётся в `main`.
 
 Плагин для **Omarchy 4 / Quickshell (Qt 6 / QML)** (`aarch64` и `x86_64`), добавляющий в верхнюю панель трекер результатов, рейтинга, задач, Win Streak и GitHub-style Activity Heatmap по открытым данным [algocourses.ru](https://algocourses.ru).
 

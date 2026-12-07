@@ -15,7 +15,8 @@ pub struct AlgoCoursesClient {
 
 impl AlgoCoursesClient {
     pub fn new() -> Result<Self> {
-        Self::with_base(BASE_URL)
+        let base = std::env::var("TGEN_ALGOCOURSES_BASE").unwrap_or_else(|_| BASE_URL.to_string());
+        Self::with_base(&base)
     }
 
     pub fn with_base(base: &str) -> Result<Self> {

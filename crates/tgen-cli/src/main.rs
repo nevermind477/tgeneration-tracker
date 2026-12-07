@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use chrono::{Local, Utc};
@@ -73,6 +74,23 @@ enum Command {
         contest: Option<i64>,
     },
 
+    /// Synchronize ejudge runs into local SQLite (requires auth).
+    Sync {
+        /// Only this contest id.
+        #[arg(long)]
+        contest: Option<i64>,
+    },
+
+    /// Show daily activity from local SQLite.
+    Activity {
+        /// How many days back to include.
+        #[arg(long, default_value_t = 30)]
+        days: u32,
+    },
+
+    /// Show current/max streak from local SQLite.
+    Streak,
+
     /// Show one ejudge run (requires auth).
     Show {
         run_id: i64,
@@ -119,7 +137,7 @@ enum Command {
 enum AuthCommand {
     /// Show auth state without printing secrets.
     Status,
-    /// Log in to ejudge and optionally store a SID session.
+    /// Log in to ejudge and store the SID+EJSID session.
     Login {
         /// Contest id (required unless TGEN_EJUDGE_CONTEST is set).
         #[arg(long)]
@@ -131,7 +149,28 @@ enum AuthCommand {
         #[arg(long)]
         insecure_store: bool,
     },
-    /// Remove the stored session.
+    /// Store an ejudge API key in the OS keyring.
+    ApiKey {
+        /// API key. Prefer the hidden prompt, since argv leaks into shell history.
+        #[arg(long)]
+        token: Option<String>,
+        /// Delete the stored API key.
+        #[arg(long)]
+        delete: bool,
+    },
+    /// Create an ejudge API key from a SID session and store it.
+    CreateApiKey {
+        /// Contest id (required unless TGEN_EJUDGE_CONTEST is set).
+        #[arg(long)]
+        contest: Option<i64>,
+        /// Duration: 30d, 1y, 3600s, or 0 for indefinite.
+        #[arg(long, default_value = "30d")]
+        duration: String,
+        /// Print the token (not the one-time secret).
+        #[arg(long)]
+        show: bool,
+    },
+    /// Remove stored sessions and keys.
     Logout,
 }
 
@@ -170,6 +209,11 @@ async fn run() -> Result<()> {
         Command::Submissions { contest } => {
             submissions(&paths, &config, &course, &filter, contest, cli.json).await
         }
+        Command::Sync { contest } => {
+            sync(&paths, &config, &course, &filter, contest, cli.json).await
+        }
+        Command::Activity { days } => activity(&paths, &config, days, cli.json),
+        Command::Streak => streak(&paths, &config, cli.json),
         Command::Show {
             run_id,
             contest,
@@ -194,13 +238,13 @@ async fn run() -> Result<()> {
             )
             .await
         }
-        Command::Auth { command } => auth_command(&paths, command, cli.json).await,
+        Command::Auth { command } => auth_command(&paths, &config, command, cli.json).await,
         Command::Config => print_config(&paths, &config, cli.json),
     }
 }
 
 async fn doctor(paths: &Paths, config: &Config, json_output: bool) -> Result<()> {
-    let auth_state = AuthState::from_env_and_session(paths);
+    let auth_state = AuthState::from_env_and_session_for(paths, &config.account.profile);
     let db_path = paths.database_file();
     let schema = if db_path.exists() {
         Database::open(paths)
@@ -229,6 +273,8 @@ async fn doctor(paths: &Paths, config: &Config, json_output: bool) -> Result<()>
             "has_password": auth_state.has_password,
             "has_api_key": auth_state.has_api_key,
             "has_session": auth_state.has_session,
+            "has_keyring_sid": auth_state.has_keyring_sid,
+            "keyring_available": auth::keyring_available(),
         },
         "database": { "exists": db_path.exists(), "schema_version": schema },
         "course": config.account.course,
@@ -244,6 +290,7 @@ async fn doctor(paths: &Paths, config: &Config, json_output: bool) -> Result<()>
         println!("database: {} (schema: {:?})", db_path.display(), schema);
         println!("session:  {}", auth::session_path(paths).display());
         println!("auth:     {}", auth_state.summary());
+        println!("keyring:  {}", auth::keyring_available());
         println!(
             "course:   {} / {}",
             config.account.course, config.account.filter
@@ -294,7 +341,7 @@ async fn status(
         "student": summary.clone(),
         "top": top,
         "history": {
-            "source": if AuthState::from_env_and_session(paths).is_authenticated() {
+            "source": if AuthState::from_env_and_session_for(paths, &config.account.profile).is_authenticated() {
                 "ejudge runs available"
             } else {
                 "anonymous: set up auth for run history"
@@ -414,14 +461,15 @@ async fn tasks(course: &str, filter: &str, contest: Option<i64>, json_output: bo
 
 async fn submissions(
     paths: &Paths,
-    _config: &Config,
+    config: &Config,
     course: &str,
     filter: &str,
     contest: Option<i64>,
     json_output: bool,
 ) -> Result<()> {
     let contest_id = resolve_contest(course, filter, contest).await?;
-    let client = ejudge_client(paths, contest_id)
+    let client = ejudge_client(paths, &config.account.profile, contest_id)
+        .await
         .context("ejudge auth required: run `tgen auth login` or set TGEN_EJUDGE_API_KEY")?;
     let runs = client.list_runs(None).await?;
 
@@ -453,7 +501,7 @@ async fn submissions(
 #[allow(clippy::too_many_arguments)]
 async fn show(
     paths: &Paths,
-    _config: &Config,
+    config: &Config,
     course: &str,
     filter: &str,
     contest: Option<i64>,
@@ -462,7 +510,8 @@ async fn show(
     json_output: bool,
 ) -> Result<()> {
     let contest_id = resolve_contest(course, filter, contest).await?;
-    let client = ejudge_client(paths, contest_id)
+    let client = ejudge_client(paths, &config.account.profile, contest_id)
+        .await
         .context("ejudge auth required: run `tgen auth login` or set TGEN_EJUDGE_API_KEY")?;
     let result = client.run_status(run_id, source).await?;
 
@@ -482,7 +531,7 @@ async fn show(
 #[allow(clippy::too_many_arguments)]
 async fn submit(
     paths: &Paths,
-    _config: &Config,
+    config: &Config,
     course: &str,
     filter: &str,
     contest: Option<i64>,
@@ -547,7 +596,8 @@ async fn submit(
         return Ok(());
     }
 
-    let client = ejudge_client(paths, contest_id)
+    let client = ejudge_client(paths, &config.account.profile, contest_id)
+        .await
         .context("ejudge auth required: run `tgen auth login` or set TGEN_EJUDGE_API_KEY")?;
 
     let outcome = client
@@ -576,10 +626,180 @@ async fn submit(
     Ok(())
 }
 
-async fn auth_command(paths: &Paths, command: AuthCommand, json_output: bool) -> Result<()> {
+async fn sync(
+    paths: &Paths,
+    config: &Config,
+    course: &str,
+    filter: &str,
+    contest: Option<i64>,
+    json_output: bool,
+) -> Result<()> {
+    let profile = config.account.profile.as_str();
+    let auth_state = AuthState::from_env_and_session_for(paths, profile);
+    if !auth_state.is_authenticated() {
+        bail!(
+            "ejudge auth required: выполни `tgen auth login --contest 25010` \
+             или задай TGEN_EJUDGE_API_KEY"
+        );
+    }
+    let login = auth_state
+        .login
+        .clone()
+        .unwrap_or_else(|| "api-key".to_string());
+    let db = Database::open(paths)?;
+    let account_id = db.ensure_account(profile, "ejudge", &login, None)?;
+
+    let contest_ids = if let Some(contest) = contest {
+        vec![contest]
+    } else {
+        let client = AlgoCoursesClient::new()?;
+        let payload = client.standings(course, filter).await?;
+        let mut ids: Vec<i64> = payload
+            .contests
+            .into_iter()
+            .map(|contest| contest.contest_id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    };
+
+    if contest_ids.is_empty() {
+        bail!("в таблице нет контестов; укажи --contest");
+    }
+
+    let mut total = 0usize;
+    let mut per_contest = Vec::new();
+    for contest_id in contest_ids {
+        let client = ejudge_client(paths, profile, contest_id).await?;
+        let runs = client
+            .list_runs(None)
+            .await
+            .with_context(|| format!("list runs for contest {contest_id}"))?;
+        let count = db.upsert_runs(account_id, contest_id, &runs)?;
+        total += count;
+        per_contest.push(json!({ "contest_id": contest_id, "runs": count }));
+        if !json_output {
+            println!("contest {contest_id}: {count} runs");
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+
+    let today = Local::now().date_naive();
+    let streak = db.streak(account_id, today)?;
+    let report = json!({
+        "ok": true,
+        "account_id": account_id,
+        "profile": profile,
+        "contests": per_contest,
+        "runs": total,
+        "streak": streak,
+    });
+
+    if json_output {
+        print_json(&report)?;
+    } else {
+        println!(
+            "synced {total} runs into {}",
+            paths.database_file().display()
+        );
+        println!(
+            "streak: current={}, max={}, active_days={}",
+            streak.current, streak.max, streak.active_days
+        );
+    }
+    Ok(())
+}
+
+fn activity(paths: &Paths, config: &Config, days: u32, json_output: bool) -> Result<()> {
+    let profile = config.account.profile.as_str();
+    let auth_state = AuthState::from_env_and_session_for(paths, profile);
+    let login = auth_state
+        .login
+        .clone()
+        .unwrap_or_else(|| "local".to_string());
+    let db = Database::open(paths)?;
+    let account_id = db.ensure_account(profile, "ejudge", &login, None)?;
+    let activity = db.daily_activity(account_id, days)?;
+    let today = Local::now().date_naive();
+    let streak = db.streak(account_id, today)?;
+
+    if json_output {
+        print_json(&json!({
+            "ok": true,
+            "account_id": account_id,
+            "days": days,
+            "activity": activity,
+            "streak": streak,
+        }))?;
+        return Ok(());
+    }
+
+    println!(
+        "streak: current={}, max={}, active_days={}, total_solved={}",
+        streak.current, streak.max, streak.active_days, streak.total_solved
+    );
+    if activity.is_empty() {
+        println!("нет данных: выполни `tgen sync`");
+        return Ok(());
+    }
+    for day in activity {
+        let bar = "█".repeat(day.solved.min(40) as usize);
+        println!(
+            "{}  {:>2} solved  {:>2} attempts  {}",
+            day.date, day.solved, day.attempts, bar
+        );
+    }
+    Ok(())
+}
+
+fn streak(paths: &Paths, config: &Config, json_output: bool) -> Result<()> {
+    let profile = config.account.profile.as_str();
+    let auth_state = AuthState::from_env_and_session_for(paths, profile);
+    let login = auth_state
+        .login
+        .clone()
+        .unwrap_or_else(|| "local".to_string());
+    let db = Database::open(paths)?;
+    let account_id = db.ensure_account(profile, "ejudge", &login, None)?;
+    let today = Local::now().date_naive();
+    let streak = db.streak(account_id, today)?;
+
+    if json_output {
+        print_json(&json!({ "ok": true, "account_id": account_id, "streak": streak }))?;
+    } else {
+        println!(
+            "current={}, max={}, active_days={}, total_solved={}, last_active={}",
+            streak.current,
+            streak.max,
+            streak.active_days,
+            streak.total_solved,
+            streak
+                .last_active
+                .map(|date| date.to_string())
+                .unwrap_or_else(|| "-".to_string())
+        );
+    }
+    Ok(())
+}
+
+async fn auth_command(
+    paths: &Paths,
+    config: &Config,
+    command: AuthCommand,
+    json_output: bool,
+) -> Result<()> {
+    let profile = config.account.profile.as_str();
     match command {
         AuthCommand::Status => {
-            let state = AuthState::from_env_and_session(paths);
+            let state = AuthState::from_env_and_session_for(paths, profile);
+            let keyring_api_key = auth::keyring_load(profile, auth::KIND_API_KEY)
+                .ok()
+                .flatten()
+                .is_some();
+            let keyring_session = auth::load_keyring_session(profile, None)
+                .ok()
+                .flatten()
+                .is_some();
             let report = json!({
                 "authenticated": state.is_authenticated(),
                 "method": state.summary(),
@@ -587,6 +807,11 @@ async fn auth_command(paths: &Paths, command: AuthCommand, json_output: bool) ->
                 "has_password": state.has_password,
                 "has_api_key": state.has_api_key,
                 "has_session": state.has_session,
+                "has_keyring_sid": state.has_keyring_sid,
+                "keyring_available": auth::keyring_available(),
+                "keyring_api_key": keyring_api_key,
+                "keyring_sid": keyring_session,
+                "keyring_session": keyring_session,
                 "session_path": auth::session_path(paths),
             });
             if json_output {
@@ -594,6 +819,9 @@ async fn auth_command(paths: &Paths, command: AuthCommand, json_output: bool) ->
             } else {
                 println!("auth: {}", state.summary());
                 println!("authenticated: {}", state.is_authenticated());
+                println!("keyring: {}", auth::keyring_available());
+                println!("keyring api key: {keyring_api_key}");
+                println!("keyring sid: {keyring_session}");
                 println!("session: {}", auth::session_path(paths).display());
             }
             Ok(())
@@ -636,22 +864,105 @@ async fn auth_command(paths: &Paths, command: AuthCommand, json_output: bool) ->
                     "warning: SID сохранён в {} (0600). Для продакшена используй keyring/API key.",
                     auth::session_path(paths).display()
                 );
+            } else if auth::keyring_available() {
+                let session = Session::from_login(&result);
+                match auth::store_keyring_session(profile, &session) {
+                    Ok(()) => println!("SID сохранён в keyring (profile {profile})"),
+                    Err(error) => eprintln!(
+                        "warning: не удалось сохранить SID в keyring: {error}. \
+                         Используй --insecure-store только если доверяешь машине."
+                    ),
+                }
             } else {
                 println!(
-                    "SID не сохранён. Используй --insecure-store или сохрани API key в keyring (Phase 2)."
+                    "keyring недоступен. SID не сохранён. \
+                     Задай TGEN_EJUDGE_API_KEY или используй --insecure-store."
                 );
             }
             Ok(())
         }
-        AuthCommand::Logout => {
-            let removed = auth::clear_session(paths)?;
+        AuthCommand::ApiKey { token, delete } => {
+            if delete {
+                let removed = auth::keyring_delete(profile, auth::KIND_API_KEY)?;
+                println!(
+                    "{}",
+                    if removed {
+                        "API key удалён из keyring"
+                    } else {
+                        "API key не найден в keyring"
+                    }
+                );
+                return Ok(());
+            }
+            if !auth::keyring_available() {
+                bail!(
+                    "keyring недоступен; задай TGEN_EJUDGE_API_KEY в окружении \
+                     или используй --insecure-store для SID"
+                );
+            }
+            let token = match token {
+                Some(token) => token,
+                None => rpassword::prompt_password("ejudge API key: ")?,
+            };
+            let token = token.trim();
+            if token.is_empty() {
+                bail!("пустой API key");
+            }
+            auth::keyring_store(profile, auth::KIND_API_KEY, token)?;
+            println!("API key сохранён в keyring (profile {profile})");
+            Ok(())
+        }
+        AuthCommand::CreateApiKey {
+            contest,
+            duration,
+            show,
+        } => {
+            let contest_id = contest
+                .or_else(|| {
+                    std::env::var(auth::ENV_CONTEST)
+                        .ok()
+                        .and_then(|value| value.parse().ok())
+                })
+                .context("укажи --contest <id> или TGEN_EJUDGE_CONTEST")?;
+            let duration = parse_duration(&duration)?;
+            let session = auth::load_keyring_session(profile, Some(contest_id))?
+                .or(auth::load_session(paths)?)
+                .context(
+                    "нужна SID-сессия: выполни `tgen auth login --contest <id>` \
+                     (API key нельзя создать с помощью другого API key)",
+                )?;
+            let client =
+                EjudgeClient::with_session(contest_id, session.sid.clone(), session.ejsid.clone())?;
+            let created = client.create_api_key(duration).await?;
+            if !auth::keyring_available() {
+                bail!(
+                    "keyring недоступен; созданный token не сохранён. \
+                     Задай TGEN_EJUDGE_API_KEY={} вручную",
+                    created.token
+                );
+            }
+            auth::keyring_store(profile, auth::KIND_API_KEY, &created.token)?;
             println!(
-                "{}",
-                if removed {
-                    "session удалена"
-                } else {
-                    "session не найдена"
-                }
+                "API key создан и сохранён в keyring (profile {profile}, contest {contest_id})"
+            );
+            if show {
+                println!("token: {}", created.token);
+            } else {
+                let prefix: String = created.token.chars().take(6).collect();
+                println!("token: {prefix}… (скрыт, используй --show)");
+            }
+            println!("secret показан ejudge только один раз и не сохранён");
+            Ok(())
+        }
+        AuthCommand::Logout => {
+            let removed_file = auth::clear_session(paths)?;
+            let removed_key = auth::keyring_delete(profile, auth::KIND_API_KEY)?;
+            let removed_sid = auth::delete_keyring_session(profile)?;
+            println!(
+                "file session: {}, api key: {}, sid: {}",
+                if removed_file { "removed" } else { "none" },
+                if removed_key { "removed" } else { "none" },
+                if removed_sid { "removed" } else { "none" }
             );
             Ok(())
         }
@@ -671,27 +982,36 @@ fn print_config(paths: &Paths, config: &Config, json_output: bool) -> Result<()>
     Ok(())
 }
 
-fn ejudge_client(paths: &Paths, contest_id: i64) -> Result<EjudgeClient> {
+async fn ejudge_client(paths: &Paths, profile: &str, contest_id: i64) -> Result<EjudgeClient> {
     if let Ok(token) = std::env::var(auth::ENV_API_KEY)
         && !token.is_empty()
     {
         return Ok(EjudgeClient::with_bearer(contest_id, token)?);
     }
-    if let Some(session) = auth::load_session(paths)? {
-        return Ok(EjudgeClient::with_sid(contest_id, session.sid)?);
-    }
     if let (Ok(login), Ok(password)) = (
         std::env::var(auth::ENV_LOGIN),
         std::env::var(auth::ENV_PASSWORD),
     ) {
-        let login = login.to_string();
-        let password = password.to_string();
-        // Login is async; callers cannot use this sync helper for it. Return a
-        // clear instruction instead of silently failing.
-        let _ = (login, password);
-        bail!(
-            "есть TGEN_EJUDGE_LOGIN/PASSWORD, но нужен SID: выполни `tgen auth login --contest {contest_id} --insecure-store`"
-        );
+        let client = EjudgeClient::new(contest_id)?;
+        let result = client.login_json(&login, &password).await?;
+        return Ok(EjudgeClient::with_sid(contest_id, result.sid)?);
+    }
+    if let Some(token) = auth::keyring_load(profile, auth::KIND_API_KEY)? {
+        return Ok(EjudgeClient::with_bearer(contest_id, token)?);
+    }
+    if let Some(session) = auth::load_keyring_session(profile, Some(contest_id))? {
+        return Ok(EjudgeClient::with_session(
+            contest_id,
+            session.sid,
+            session.ejsid,
+        )?);
+    }
+    if let Some(session) = auth::load_session(paths)? {
+        return Ok(EjudgeClient::with_session(
+            contest_id,
+            session.sid,
+            session.ejsid,
+        )?);
     }
     bail!("нет ejudge auth")
 }
@@ -708,6 +1028,32 @@ async fn resolve_contest(course: &str, filter: &str, contest: Option<i64>) -> Re
         .map(|contest| contest.contest_id)
         .max()
         .context("в таблице нет контестов; укажи --contest")
+}
+
+fn parse_duration(raw: &str) -> Result<i64> {
+    let raw = raw.trim().to_ascii_lowercase();
+    if raw == "0" || raw == "forever" || raw == "indefinite" {
+        return Ok(0);
+    }
+    let (number, unit) = raw.split_at(
+        raw.find(|ch: char| !ch.is_ascii_digit())
+            .unwrap_or(raw.len()),
+    );
+    let value: i64 = number
+        .parse()
+        .with_context(|| format!("invalid duration: {raw}"))?;
+    let multiplier = match unit {
+        "" | "s" => 1,
+        "m" => 60,
+        "h" => 3_600,
+        "d" => 86_400,
+        "w" => 604_800,
+        "y" => 31_536_000,
+        _ => bail!("unknown duration unit {unit:?}; use s, m, h, d, w, y or 0"),
+    };
+    value
+        .checked_mul(multiplier)
+        .context("duration is too large")
 }
 
 fn print_json<T: Serialize>(value: &T) -> Result<()> {

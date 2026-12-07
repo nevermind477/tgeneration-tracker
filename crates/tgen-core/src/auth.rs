@@ -12,6 +12,12 @@ pub const ENV_PASSWORD: &str = "TGEN_EJUDGE_PASSWORD";
 pub const ENV_API_KEY: &str = "TGEN_EJUDGE_API_KEY";
 pub const ENV_CONTEST: &str = "TGEN_EJUDGE_CONTEST";
 
+pub const KEYRING_SERVICE: &str = "tgeneration-tracker";
+pub const KEYRING_HOST: &str = "ejudge.algocourses.ru";
+pub const KIND_API_KEY: &str = "ejudge_api_key";
+pub const KIND_SID: &str = "ejudge_sid";
+pub const KIND_SESSION: &str = "ejudge_session";
+
 /// Non-secret view of the current authentication state.
 #[derive(Debug, Clone, Default)]
 pub struct AuthState {
@@ -19,6 +25,7 @@ pub struct AuthState {
     pub has_password: bool,
     pub has_api_key: bool,
     pub has_session: bool,
+    pub has_keyring_sid: bool,
     pub source: AuthSource,
 }
 
@@ -27,18 +34,31 @@ pub enum AuthSource {
     #[default]
     None,
     Env,
+    Keyring,
     Session,
 }
 
 impl AuthState {
     pub fn from_env_and_session(paths: &Paths) -> Self {
+        Self::from_env_and_session_for(paths, "default")
+    }
+
+    pub fn from_env_and_session_for(paths: &Paths, profile: &str) -> Self {
         let login = std::env::var(ENV_LOGIN).ok();
         let has_password = std::env::var(ENV_PASSWORD).is_ok();
-        let has_api_key = std::env::var(ENV_API_KEY).is_ok();
+        let env_api_key = std::env::var(ENV_API_KEY)
+            .ok()
+            .filter(|value| !value.is_empty());
+        let keyring_api_key = keyring_load(profile, KIND_API_KEY).ok().flatten();
+        let keyring_session = load_keyring_session(profile, None).ok().flatten();
+        let keyring_sid = keyring_session.is_some();
         let session = load_session(paths).ok().flatten();
         let has_session = session.is_some();
-        let source = if has_api_key || has_password || login.is_some() {
+        let has_api_key = env_api_key.is_some() || keyring_api_key.is_some();
+        let source = if env_api_key.is_some() || has_password || login.is_some() {
             AuthSource::Env
+        } else if keyring_api_key.is_some() || keyring_session.is_some() {
+            AuthSource::Keyring
         } else if has_session {
             AuthSource::Session
         } else {
@@ -49,20 +69,30 @@ impl AuthState {
             has_password,
             has_api_key,
             has_session,
+            has_keyring_sid: keyring_sid,
             source,
         }
     }
 
     pub fn is_authenticated(&self) -> bool {
-        self.has_api_key || self.has_session || (self.login.is_some() && self.has_password)
+        self.has_api_key
+            || self.has_session
+            || self.has_keyring_sid
+            || (self.login.is_some() && self.has_password)
     }
 
     pub fn summary(&self) -> String {
         if self.has_api_key {
-            return "API key (env)".to_string();
+            return match self.source {
+                AuthSource::Keyring => "API key (keyring)".to_string(),
+                _ => "API key (env)".to_string(),
+            };
+        }
+        if self.source == AuthSource::Keyring {
+            return "SID session (keyring)".to_string();
         }
         if self.has_session {
-            return "saved SID session".to_string();
+            return "saved SID session (file)".to_string();
         }
         if self.login.is_some() && self.has_password {
             return "login/password (env)".to_string();
@@ -122,7 +152,23 @@ pub fn save_session_insecure(paths: &Paths, session: &Session) -> Result<()> {
     paths.ensure_dirs()?;
     let path = paths.session_file();
     let text = serde_json::to_string_pretty(session)?;
-    std::fs::write(&path, text)?;
+    #[cfg(unix)]
+    {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .truncate(true)
+            .write(true)
+            .mode(0o600)
+            .open(&path)?;
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::write(&path, text)?;
+    }
     restrict_permissions(&path)?;
     Ok(())
 }
@@ -166,6 +212,117 @@ pub fn read_env_secret(name: &str) -> Option<String> {
     std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
+/// Whether a platform credential store is available.
+///
+/// On headless Linux without a Secret Service this is usually `false`.
+pub fn keyring_available() -> bool {
+    #[cfg(feature = "keyring")]
+    {
+        keyring::Entry::store_status().is_ok()
+    }
+    #[cfg(not(feature = "keyring"))]
+    {
+        false
+    }
+}
+
+#[cfg(feature = "keyring")]
+fn keyring_entry(profile: &str, kind: &str) -> Result<keyring::Entry> {
+    keyring::Entry::new(
+        KEYRING_SERVICE,
+        &format!("v1/{profile}/{KEYRING_HOST}/{kind}"),
+    )
+    .map_err(|error| Error::Auth(format!("keyring: {error}")))
+}
+
+#[cfg(feature = "keyring")]
+pub fn keyring_store(profile: &str, kind: &str, value: &str) -> Result<()> {
+    let entry = keyring_entry(profile, kind)?;
+    entry
+        .set_password(value)
+        .map_err(|error| Error::Auth(format!("keyring: {error}")))
+}
+
+#[cfg(feature = "keyring")]
+pub fn keyring_load(profile: &str, kind: &str) -> Result<Option<String>> {
+    let entry = keyring_entry(profile, kind)?;
+    match entry.get_password() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(Error::Auth(format!("keyring: {error}"))),
+    }
+}
+
+#[cfg(feature = "keyring")]
+pub fn keyring_delete(profile: &str, kind: &str) -> Result<bool> {
+    let entry = keyring_entry(profile, kind)?;
+    match entry.delete_credential() {
+        Ok(()) => Ok(true),
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(error) => Err(Error::Auth(format!("keyring: {error}"))),
+    }
+}
+
+#[cfg(not(feature = "keyring"))]
+pub fn keyring_store(_profile: &str, _kind: &str, _value: &str) -> Result<()> {
+    Err(Error::Unsupported(
+        "keyring feature is disabled; rebuild with --features keyring".to_string(),
+    ))
+}
+
+#[cfg(not(feature = "keyring"))]
+pub fn keyring_load(_profile: &str, _kind: &str) -> Result<Option<String>> {
+    Ok(None)
+}
+
+#[cfg(not(feature = "keyring"))]
+pub fn keyring_delete(_profile: &str, _kind: &str) -> Result<bool> {
+    Ok(false)
+}
+
+/// Load the stored ejudge session (SID + EJSID) from keyring.
+///
+/// Tries a per-contest entry first, then the generic one.
+pub fn load_keyring_session(profile: &str, contest_id: Option<i64>) -> Result<Option<Session>> {
+    if !keyring_available() {
+        return Ok(None);
+    }
+    let mut kinds = Vec::new();
+    if let Some(contest_id) = contest_id {
+        kinds.push(format!("{KIND_SESSION}:{contest_id}"));
+    }
+    kinds.push(KIND_SESSION.to_string());
+    for kind in kinds {
+        if let Some(json) = keyring_load(profile, &kind)?
+            && let Ok(session) = serde_json::from_str::<Session>(&json)
+        {
+            return Ok(Some(session));
+        }
+    }
+    Ok(None)
+}
+
+/// Store a SID+EJSID session in keyring (generic + per-contest).
+pub fn store_keyring_session(profile: &str, session: &Session) -> Result<()> {
+    let json = serde_json::to_string(session)?;
+    keyring_store(profile, KIND_SESSION, &json)?;
+    keyring_store(
+        profile,
+        &format!("{KIND_SESSION}:{}", session.contest_id),
+        &json,
+    )?;
+    Ok(())
+}
+
+/// Delete generic session keys. Per-contest entries are cleaned on next
+/// successful login/logout when their contest id is known.
+pub fn delete_keyring_session(profile: &str) -> Result<bool> {
+    let mut removed = keyring_delete(profile, KIND_SESSION)?;
+    // Legacy raw SID keys from early v2 builds.
+    removed |= keyring_delete(profile, KIND_SID)?;
+    Ok(removed)
+}
+
 pub fn session_path(paths: &Paths) -> std::path::PathBuf {
     // Small helper for diagnostics without exposing contents.
     paths.session_file()
@@ -198,5 +355,59 @@ mod tests {
         let redacted = redact(value);
         assert!(!redacted.contains("0123456789abcdef"));
         assert!(redacted.contains("SID=***"));
+    }
+
+    #[test]
+    fn keyring_roundtrip_when_available() {
+        if !keyring_available() {
+            return;
+        }
+        let profile = format!("test-{}", std::process::id());
+        keyring_store(&profile, KIND_SID, "dummy-sid").expect("store");
+        assert_eq!(
+            keyring_load(&profile, KIND_SID).expect("load").as_deref(),
+            Some("dummy-sid")
+        );
+        assert!(keyring_delete(&profile, KIND_SID).expect("delete"));
+        assert_eq!(keyring_load(&profile, KIND_SID).expect("load"), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn insecure_session_file_is_0600() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "tgen-session-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let paths = Paths {
+            config_dir: root.join("config"),
+            data_dir: root.join("data"),
+            cache_dir: root.join("cache"),
+            runtime_dir: root.join("run"),
+            state_dir: root.join("state"),
+        };
+        let session = Session {
+            login: "1".to_string(),
+            sid: "0123456789abcdef".to_string(),
+            ejsid: "fedcba9876543210".to_string(),
+            contest_id: 25010,
+            expire: None,
+            saved_at: Utc::now(),
+        };
+        save_session_insecure(&paths, &session).expect("save");
+        let mode = std::fs::metadata(paths.session_file())
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

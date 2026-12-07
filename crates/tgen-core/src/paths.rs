@@ -65,12 +65,14 @@ impl Paths {
         for dir in [
             &self.config_dir,
             &self.data_dir,
-            &self.cache_dir,
             &self.state_dir,
             &self.runtime_dir,
         ] {
             std::fs::create_dir_all(dir)?;
+            #[cfg(unix)]
+            set_dir_mode(dir, 0o700)?;
         }
+        std::fs::create_dir_all(&self.cache_dir)?;
         Ok(())
     }
 }
@@ -100,6 +102,15 @@ pub fn restrict_permissions(path: &Path) -> Result<()> {
     use std::os::unix::fs::PermissionsExt;
     let mut perms = std::fs::metadata(path)?.permissions();
     perms.set_mode(0o600);
+    std::fs::set_permissions(path, perms)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_dir_mode(path: &Path, mode: u32) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut perms = std::fs::metadata(path)?.permissions();
+    perms.set_mode(mode);
     std::fs::set_permissions(path, perms)?;
     Ok(())
 }

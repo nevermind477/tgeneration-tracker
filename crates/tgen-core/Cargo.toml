@@ -9,6 +9,7 @@ authors.workspace = true
 
 [dependencies]
 chrono.workspace = true
+keyring = { workspace = true, optional = true }
 reqwest.workspace = true
 rusqlite.workspace = true
 scraper.workspace = true
@@ -21,3 +22,8 @@ url.workspace = true
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
+wiremock = "0.6"
+
+[features]
+default = ["keyring"]
+keyring = ["dep:keyring"]

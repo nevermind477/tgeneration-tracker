@@ -69,10 +69,15 @@ login=USER&password=PASS
 Authorization: Bearer AQAA<43 base64url chars>
 ```
 
-- Создаётся в кабинете: `api-keys-page` → `create-api-key`.
-- Привязан к `contest_id`.
-- `create-api-key`/`api-keys-page` недоступны в token mode.
-- Ключ показывается один раз — сохранить в keyring.
+- Создаётся из SID-сессии:
+  `POST ...&action=create-api-key` form `SID`, `key_duration` +
+  `Cookie: EJSID=<ejsid>`.
+- `key_duration=0` — бессрочно; 30d/1y предпочтительнее.
+- Успех — HTML «API key created», `<tt>token</tt>` + `<tt>secret</tt>`
+  (43 base64url). Secret показывается один раз; token остаётся в списке.
+- Лимит 10 ключей на пользователя.
+- `api-keys-page`/`create-api-key` недоступны в token mode.
+- `SID` без `EJSID` cookie не работает.
 
 ## Runs
 

@@ -98,7 +98,8 @@ password={password}
 ```
 
 Правила:
-- `SID`/`EJSID` — секреты. Хранить в keyring, не в БД.
+- `SID`/`EJSID` — 16 hex. Для запросов нужны **оба**: `SID` в query/body и
+  `Cookie: EJSID=<...>`. Один SID без cookie не работает.
 - `expire` — Unix time; обновлять заранее.
 - Если `login-json` недоступен — fallback на HTML-форму.
 
@@ -111,18 +112,20 @@ Authorization: Bearer AQAA<43 base64url chars>
 ```
 
 Ключ создаётся в кабинете:
-- `GET /cgi-bin/new-client?SID=...&contest_id=...&action=api-keys-page`
-- `POST ...&action=create-api-key`
-
-Страница — HTML; парсить аккуратно. Ключ показывается один раз —
-сохранить в keyring сразу.
+- `POST /cgi-bin/new-client?contest_id=...&action=create-api-key`
+  с form `SID=<sid>&key_duration=<seconds>` и `Cookie: EJSID=<ejsid>`.
+- `key_duration=0` — бессрочно; лучше 30d/1y.
+- Успех — HTML «API key created» с `<tt>token</tt>` и `<tt>secret</tt>`
+  (43 base64url). Secret показывается один раз; token остаётся в списке.
+- Лимит: 10 ключей на пользователя.
+- `api-keys-page`/`create-api-key` недоступны в token mode.
 
 Ограничения:
 - ключ привязан к contest_id;
 - `create-api-key`/`api-keys-page` недоступны в token mode;
 - expiry может быть задан.
 
-Fallback: если создание ключа не удалось, хранить SID и обновлять его
+Fallback: если создание ключа не удалось, хранить SID+EJSID и обновлять
 логином/паролем.
 
 ## 6. Список посылок

@@ -1,6 +1,7 @@
-use reqwest::header::{AUTHORIZATION, LOCATION};
+use reqwest::header::{AUTHORIZATION, COOKIE, LOCATION};
 use reqwest::multipart::{Form, Part};
 use reqwest::{Client, StatusCode};
+use scraper::{ElementRef, Html, Selector};
 use url::Url;
 
 use crate::error::{Error, Result};
@@ -12,7 +13,7 @@ use super::{BASE_URL, CGI_PATH};
 #[derive(Debug, Clone)]
 enum Auth {
     None,
-    Sid(String),
+    Session { sid: String, ejsid: String },
     Bearer(String),
 }
 
@@ -21,6 +22,12 @@ pub struct SubmitOutcome {
     pub http_status: u16,
     pub location: Option<String>,
     pub ok_hint: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct CreatedApiKey {
+    pub token: String,
+    pub secret: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -33,21 +40,78 @@ pub struct EjudgeClient {
 
 impl EjudgeClient {
     pub fn new(contest_id: i64) -> Result<Self> {
-        Self::with_auth(contest_id, Auth::None)
+        let base = base_url();
+        Self::with_auth(contest_id, &base, Auth::None)
     }
 
     pub fn with_sid(contest_id: i64, sid: impl Into<String>) -> Result<Self> {
-        Self::with_auth(contest_id, Auth::Sid(sid.into()))
+        Self::with_session(contest_id, sid, "")
+    }
+
+    pub fn with_session(
+        contest_id: i64,
+        sid: impl Into<String>,
+        ejsid: impl Into<String>,
+    ) -> Result<Self> {
+        let base = base_url();
+        Self::with_auth(
+            contest_id,
+            &base,
+            Auth::Session {
+                sid: sid.into(),
+                ejsid: ejsid.into(),
+            },
+        )
     }
 
     pub fn with_bearer(contest_id: i64, token: impl Into<String>) -> Result<Self> {
-        Self::with_auth(contest_id, Auth::Bearer(token.into()))
+        let base = base_url();
+        Self::with_auth(
+            contest_id,
+            &base,
+            Auth::Bearer(normalize_bearer(&token.into())),
+        )
     }
 
-    fn with_auth(contest_id: i64, auth: Auth) -> Result<Self> {
+    /// Test/dev constructor with a custom base URL and no auth.
+    pub fn with_base(contest_id: i64, base: impl AsRef<str>) -> Result<Self> {
+        Self::with_auth(contest_id, base.as_ref(), Auth::None)
+    }
+
+    /// Test/dev constructor with a bearer token and custom base URL.
+    pub fn with_bearer_base(
+        contest_id: i64,
+        base: impl AsRef<str>,
+        token: impl Into<String>,
+    ) -> Result<Self> {
+        Self::with_auth(
+            contest_id,
+            base.as_ref(),
+            Auth::Bearer(normalize_bearer(&token.into())),
+        )
+    }
+
+    /// Test/dev constructor with a SID/EJSID session and custom base URL.
+    pub fn with_session_base(
+        contest_id: i64,
+        base: impl AsRef<str>,
+        sid: impl Into<String>,
+        ejsid: impl Into<String>,
+    ) -> Result<Self> {
+        Self::with_auth(
+            contest_id,
+            base.as_ref(),
+            Auth::Session {
+                sid: sid.into(),
+                ejsid: ejsid.into(),
+            },
+        )
+    }
+
+    fn with_auth(contest_id: i64, base: &str, auth: Auth) -> Result<Self> {
         Ok(Self {
             http: http::client()?,
-            base: Url::parse(BASE_URL)?,
+            base: Url::parse(base)?,
             contest_id,
             auth,
         })
@@ -68,7 +132,12 @@ impl EjudgeClient {
             .await?;
         let status = response.status();
         let text = response.text().await?;
-        let envelope: EjudgeResponse<LoginResult> = serde_json::from_str(&text)?;
+        let envelope: EjudgeResponse<LoginResult> =
+            serde_json::from_str(&text).map_err(|error| {
+                Error::Auth(format!(
+                    "ejudge login failed (HTTP {status}): non-JSON response: {error}"
+                ))
+            })?;
         if !envelope.ok {
             let message = envelope
                 .error
@@ -140,6 +209,41 @@ impl EjudgeClient {
             .ok_or_else(|| Error::Parse("run-status has no result".to_string()))
     }
 
+    /// Create a new API key through `action=create-api-key`.
+    ///
+    /// Requires a SID+EJSID session (not a bearer token). The secret is shown
+    /// once; the token is enough for `Authorization: Bearer AQAA<token>`.
+    pub async fn create_api_key(&self, duration_seconds: i64) -> Result<CreatedApiKey> {
+        let Auth::Session { sid, .. } = &self.auth else {
+            return Err(Error::Auth(
+                "creating an API key requires login/password (SID session), not an API key"
+                    .to_string(),
+            ));
+        };
+        let url = self.action_url("create-api-key", None)?;
+        let duration = duration_seconds.to_string();
+        let response = self
+            .http
+            .post(url)
+            .headers(self.auth_headers()?)
+            .form(&[("SID", sid.as_str()), ("key_duration", duration.as_str())])
+            .send()
+            .await?;
+        let status = response.status();
+        let body = response.text().await?;
+        if !status.is_success() {
+            return Err(Error::Auth(format!(
+                "create-api-key failed with HTTP {status}"
+            )));
+        }
+        if body.contains("Too many API keys") {
+            return Err(Error::Auth(
+                "ejudge limit reached: 10 API keys per user".to_string(),
+            ));
+        }
+        parse_created_api_key(&body)
+    }
+
     /// Submit a source file through the classic multipart form.
     pub async fn submit(
         &self,
@@ -160,7 +264,7 @@ impl EjudgeClient {
             .text("action_40", "Отправить!")
             .part("file", part);
 
-        if let Auth::Sid(sid) = &self.auth {
+        if let Auth::Session { sid, .. } = &self.auth {
             form = form.text("SID", sid.clone());
         }
 
@@ -202,7 +306,7 @@ impl EjudgeClient {
             let mut query = url.query_pairs_mut();
             query.append_pair("contest_id", &self.contest_id.to_string());
             query.append_pair("action", action);
-            if let Auth::Sid(sid) = &self.auth {
+            if let Auth::Session { sid, .. } = &self.auth {
                 query.append_pair("SID", sid);
             }
             for (key, value) in extra {
@@ -214,21 +318,119 @@ impl EjudgeClient {
 
     fn auth_headers(&self) -> Result<reqwest::header::HeaderMap> {
         let mut headers = reqwest::header::HeaderMap::new();
-        if let Auth::Bearer(token) = &self.auth {
-            let value = format!("Bearer {token}");
-            headers.insert(
-                AUTHORIZATION,
-                value
-                    .parse()
-                    .map_err(|_| Error::Auth("invalid bearer token".to_string()))?,
-            );
+        match &self.auth {
+            Auth::Bearer(token) => {
+                let value = format!("Bearer {token}");
+                headers.insert(
+                    AUTHORIZATION,
+                    value
+                        .parse()
+                        .map_err(|_| Error::Auth("invalid bearer token".to_string()))?,
+                );
+            }
+            Auth::Session { ejsid, .. } if !ejsid.is_empty() => {
+                let value = format!("EJSID={ejsid}");
+                headers.insert(
+                    COOKIE,
+                    value
+                        .parse()
+                        .map_err(|_| Error::Auth("invalid EJSID cookie".to_string()))?,
+                );
+            }
+            _ => {}
         }
         Ok(headers)
     }
 }
 
+fn normalize_bearer(token: &str) -> String {
+    if token.starts_with("AQAA") {
+        token.to_string()
+    } else {
+        format!("AQAA{token}")
+    }
+}
+
+fn base_url() -> String {
+    std::env::var("TGEN_EJUDGE_BASE").unwrap_or_else(|_| BASE_URL.to_string())
+}
+
+fn parse_created_api_key(html: &str) -> Result<CreatedApiKey> {
+    let document = Html::parse_document(html);
+    let token = labeled_value(&document, "API key token")
+        .filter(|value| is_api_token(value))
+        .or_else(|| base64_values(&document).into_iter().next())
+        .ok_or_else(|| Error::Parse("API key token not found on ejudge page".to_string()))?;
+    let secret = labeled_value(&document, "API key secret")
+        .filter(|value| is_api_token(value))
+        .or_else(|| base64_values(&document).into_iter().nth(1));
+    Ok(CreatedApiKey { token, secret })
+}
+
+fn labeled_value(document: &Html, label: &str) -> Option<String> {
+    let selector = Selector::parse("td").ok()?;
+    for cell in document.select(&selector) {
+        let text = cell.text().collect::<String>();
+        let normalized = text.trim().trim_end_matches(':').trim();
+        if normalized.eq_ignore_ascii_case(label) {
+            return cell
+                .next_siblings()
+                .filter_map(ElementRef::wrap)
+                .find(|element| element.value().name() == "td")
+                .map(|element| element.text().collect::<String>().trim().to_string());
+        }
+    }
+    None
+}
+
+fn base64_values(document: &Html) -> Vec<String> {
+    let selector = Selector::parse("tt").ok();
+    let Some(selector) = selector else {
+        return Vec::new();
+    };
+    document
+        .select(&selector)
+        .map(|element| element.text().collect::<String>().trim().to_string())
+        .filter(|value| is_api_token(value))
+        .collect()
+}
+
+fn is_api_token(value: &str) -> bool {
+    value.len() == 43
+        && value
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+}
+
 impl SubmitOutcome {
     pub fn is_success(&self) -> bool {
         self.ok_hint && StatusCode::from_u16(self.http_status).is_ok_and(|s| s.is_success())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_created_api_key_from_labeled_table() {
+        let token = "A".repeat(43);
+        let secret = "B".repeat(43);
+        let html = format!(
+            r#"<h2>API key created</h2>
+            <table>
+              <tr><td>API key token</td><td><tt>{token}</tt></td></tr>
+              <tr><td>API key secret</td><td><tt>{secret}</tt></td></tr>
+            </table>"#
+        );
+        let created = parse_created_api_key(&html).expect("key");
+        assert_eq!(created.token, token);
+        assert_eq!(created.secret.as_deref(), Some(secret.as_str()));
+    }
+
+    #[test]
+    fn normalizes_bearer_prefix() {
+        assert_eq!(normalize_bearer("AQAAx"), "AQAAx");
+        assert_eq!(normalize_bearer("x"), "AQAAx");
     }
 }
