@@ -24,7 +24,7 @@ export TGEN_EJUDGE_API_KEY='AQAA...'
 ## API key
 
 ```bash
-tgen auth api-key            # скрытый ввод, сохраняет в keyring
+tgen auth api-key --contest 25010   # ключ для конкретного контеста
 tgen auth api-key --delete
 tgen auth status
 ```
@@ -64,8 +64,9 @@ tgen auth login --contest 25010 --insecure-store
 profile = "default"
 ```
 
-Ключи keyring: `tgen` / `<profile>:ejudge_api_key`, `<profile>:ejudge_sid`,
-`<profile>:ejudge_sid:<contest_id>`.
+Ключи keyring: service `tgeneration-tracker`, user
+`v1/<profile>/ejudge.algocourses.ru/ejudge_api_key`,
+`.../ejudge_session`, `.../ejudge_session:<contest_id>`.
 
 ## Logout
 

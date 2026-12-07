@@ -1,3 +1,4 @@
+use std::fs::OpenOptions;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
@@ -53,15 +54,45 @@ async fn run() -> Result<()> {
     }
 }
 
+struct DaemonLock {
+    _file: std::fs::File,
+}
+
+impl DaemonLock {
+    fn acquire(path: &std::path::Path) -> Result<Option<Self>> {
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(path)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Some(Self { _file: file })),
+            Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+            Err(std::fs::TryLockError::Error(error)) => Err(error.into()),
+        }
+    }
+}
+
 #[cfg(unix)]
 async fn run_server() -> Result<()> {
     use tokio::net::UnixListener;
 
     let paths = Paths::new()?;
     paths.ensure_dirs()?;
+    let lock_path = paths.runtime_dir.join("daemon.lock");
+    let Some(_lock) = DaemonLock::acquire(&lock_path)? else {
+        println!("tgen-daemon already running");
+        return Ok(());
+    };
     let socket = paths.socket_file();
     if socket.exists() {
-        std::fs::remove_file(&socket).ok();
+        // Only remove a socket that provably has no live listener.
+        if tokio::net::UnixStream::connect(&socket).await.is_ok() {
+            println!("tgen-daemon already running");
+            return Ok(());
+        }
+        let _ = std::fs::remove_file(&socket);
     }
     let listener =
         UnixListener::bind(&socket).with_context(|| format!("bind {}", socket.display()))?;
@@ -89,8 +120,8 @@ async fn run_server() -> Result<()> {
             if write_line(&mut writer, &hello).await.is_err() {
                 return;
             }
-            if let Ok(state) = build_state() {
-                let _ = write_line(&mut writer, &state).await;
+            if let Err(error) = send_state(&mut writer).await {
+                let _ = error;
             }
 
             while let Ok(Some(line)) = lines.next_line().await {
@@ -102,9 +133,7 @@ async fn run_server() -> Result<()> {
                     .unwrap_or_default();
                 match kind {
                     "state" | "refresh" => {
-                        if let Ok(state) = build_state() {
-                            let _ = write_line(&mut writer, &state).await;
-                        }
+                        let _ = send_state(&mut writer).await;
                     }
                     "shutdown" => {
                         let _ = write_line(&mut writer, &json!({"type": "bye"})).await;
@@ -226,6 +255,21 @@ fn build_state() -> Result<Value> {
         "sync": config.sync,
         "notifications": config.notifications,
     }))
+}
+
+#[cfg(unix)]
+async fn send_state<W: AsyncWriteExt + Unpin>(writer: &mut W) -> Result<()> {
+    match build_state() {
+        Ok(state) => {
+            write_line(writer, &state).await?;
+            Ok(())
+        }
+        Err(error) => {
+            let message = format!("state failed: {error:#}");
+            let _ = write_line(writer, &json!({ "type": "error", "message": message })).await;
+            Err(error)
+        }
+    }
 }
 
 #[cfg(unix)]

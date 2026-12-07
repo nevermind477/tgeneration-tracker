@@ -110,31 +110,24 @@ BarWidget {
     function expand(): void { root.openExpanded("overview") }
   }
 
-  BarIconButton {
-    id: button
-    anchors.fill: parent
-    bar: root.bar
-    slotSize: Style.bar.iconSlot
-    iconComponent: emptyIcon
-    tooltipText: root.computedTooltip
+  readonly property color iconFg: button.active && button.useActiveColor
+    ? button.activeColor : button.foreground
+  readonly property real iconScale: button.pressScale
+  readonly property real iconOpacity: service.ready ? 0.95 : 0.6
 
-    Component { id: emptyIcon; Item {} }
-
+  Component {
+    id: tgenIcon
     Canvas {
-      id: iconCanvas
       readonly property real iconDim: Math.max(14, Math.min(Style.bar.iconCanvas, button.height - 6))
+      property color fg: root.iconFg
+      property real opacityValue: root.iconOpacity
       width: iconDim
       height: iconDim
-      anchors.horizontalCenter: parent.horizontalCenter
-      y: Math.round((parent.height - height) / 2) + Style.space(1)
-      scale: button.pressScale
+      scale: root.iconScale
       antialiasing: true
-      readonly property color fg: button.active && button.useActiveColor ? button.activeColor : button.foreground
-      readonly property real iconOpacity: service.ready ? 0.95 : 0.6
+      onIconDimChanged: requestPaint()
       onFgChanged: requestPaint()
-      onIconOpacityChanged: requestPaint()
-      onWidthChanged: requestPaint()
-      onHeightChanged: requestPaint()
+      onOpacityValueChanged: requestPaint()
       onPaint: {
         var ctx = getContext("2d")
         ctx.reset()
@@ -143,7 +136,7 @@ BarWidget {
         var sy = height / 16.0
         ctx.save()
         ctx.scale(sx, sy)
-        ctx.globalAlpha = iconOpacity
+        ctx.globalAlpha = opacityValue
         ctx.fillStyle = fg
         ctx.beginPath()
         ctx.moveTo(3.2, 1.5)
@@ -163,6 +156,15 @@ BarWidget {
         ctx.restore()
       }
     }
+  }
+
+  BarIconButton {
+    id: button
+    anchors.fill: parent
+    bar: root.bar
+    slotSize: Style.bar.iconSlot
+    iconComponent: tgenIcon
+    tooltipText: root.computedTooltip
 
     onPressed: function(b) {
       if (b === Qt.MiddleButton) root.refresh()

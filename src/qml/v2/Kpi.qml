@@ -9,9 +9,9 @@ Rectangle {
   property color valueColor: Commons.Color.foreground
   implicitHeight: Style.space(62)
   radius: Style.cornerRadius
-  color: Commons.Color.lighter_background
+  color: Util.alpha(Commons.Color.foreground, 0.08)
   border.width: 1
-  border.color: Commons.Color.muted
+  border.color: Util.alpha(Commons.Color.foreground, 0.16)
 
   Column {
     anchors.centerIn: parent

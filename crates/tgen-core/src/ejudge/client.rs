@@ -10,11 +10,23 @@ use crate::models::{EjudgeResponse, LoginResult, RunInfo, RunsResult};
 
 use super::{BASE_URL, CGI_PATH};
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 enum Auth {
     None,
     Session { sid: String, ejsid: String },
     Bearer(String),
+}
+
+impl std::fmt::Debug for Auth {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Auth::None => f.write_str("Auth::None"),
+            Auth::Session { .. } => {
+                f.write_str("Auth::Session { sid: <redacted>, ejsid: <redacted> }")
+            }
+            Auth::Bearer(_) => f.write_str("Auth::Bearer(<redacted>)"),
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -24,18 +36,37 @@ pub struct SubmitOutcome {
     pub ok_hint: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CreatedApiKey {
     pub token: String,
     pub secret: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+impl std::fmt::Debug for CreatedApiKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreatedApiKey")
+            .field("token", &"<redacted>")
+            .field("secret", &"<redacted>")
+            .finish()
+    }
+}
+
+#[derive(Clone)]
 pub struct EjudgeClient {
     http: Client,
     base: Url,
     contest_id: i64,
     auth: Auth,
+}
+
+impl std::fmt::Debug for EjudgeClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EjudgeClient")
+            .field("base", &self.base.as_str())
+            .field("contest_id", &self.contest_id)
+            .field("auth", &self.auth)
+            .finish()
+    }
 }
 
 impl EjudgeClient {
@@ -129,9 +160,10 @@ impl EjudgeClient {
             .post(url)
             .form(&[("login", login), ("password", password)])
             .send()
-            .await?;
+            .await
+            .map_err(request_error)?;
         let status = response.status();
-        let text = response.text().await?;
+        let text = response.text().await.map_err(request_error)?;
         let envelope: EjudgeResponse<LoginResult> =
             serde_json::from_str(&text).map_err(|error| {
                 Error::Auth(format!(
@@ -159,9 +191,10 @@ impl EjudgeClient {
             .get(url)
             .headers(self.auth_headers()?)
             .send()
-            .await?;
+            .await
+            .map_err(request_error)?;
         let status = response.status();
-        let text = response.text().await?;
+        let text = response.text().await.map_err(request_error)?;
         let envelope: EjudgeResponse<RunsResult> = serde_json::from_str(&text).map_err(|err| {
             Error::Parse(format!("ejudge returned non-JSON (HTTP {status}): {err}"))
         })?;
@@ -190,9 +223,10 @@ impl EjudgeClient {
             .get(url)
             .headers(self.auth_headers()?)
             .send()
-            .await?;
+            .await
+            .map_err(request_error)?;
         let status = response.status();
-        let text = response.text().await?;
+        let text = response.text().await.map_err(request_error)?;
         let envelope: EjudgeResponse<serde_json::Value> =
             serde_json::from_str(&text).map_err(|err| {
                 Error::Parse(format!("ejudge returned non-JSON (HTTP {status}): {err}"))
@@ -228,9 +262,10 @@ impl EjudgeClient {
             .headers(self.auth_headers()?)
             .form(&[("SID", sid.as_str()), ("key_duration", duration.as_str())])
             .send()
-            .await?;
+            .await
+            .map_err(request_error)?;
         let status = response.status();
-        let body = response.text().await?;
+        let body = response.text().await.map_err(request_error)?;
         if !status.is_success() {
             return Err(Error::Auth(format!(
                 "create-api-key failed with HTTP {status}"
@@ -255,9 +290,10 @@ impl EjudgeClient {
             .get(url)
             .headers(self.auth_headers()?)
             .send()
-            .await?;
+            .await
+            .map_err(request_error)?;
         let status = response.status();
-        let body = response.text().await?;
+        let body = response.text().await.map_err(request_error)?;
         if !status.is_success() {
             return Err(Error::Auth(format!(
                 "view-source failed with HTTP {status}"
@@ -309,7 +345,8 @@ impl EjudgeClient {
             .headers(self.auth_headers()?)
             .multipart(form)
             .send()
-            .await?;
+            .await
+            .map_err(request_error)?;
 
         let status = response.status();
         let location = response
@@ -317,7 +354,7 @@ impl EjudgeClient {
             .get(LOCATION)
             .and_then(|value| value.to_str().ok())
             .map(str::to_string);
-        let body = response.text().await?;
+        let body = response.text().await.map_err(request_error)?;
         let lower = body.to_lowercase();
         let ok_hint = status.is_success()
             && !lower.contains("error")
@@ -378,6 +415,10 @@ impl EjudgeClient {
     }
 }
 
+fn request_error(error: reqwest::Error) -> Error {
+    Error::Network(format!("ejudge request failed: {}", error.without_url()))
+}
+
 fn normalize_bearer(token: &str) -> String {
     if token.starts_with("AQAA") {
         token.to_string()
@@ -392,13 +433,15 @@ fn base_url() -> String {
 
 fn parse_created_api_key(html: &str) -> Result<CreatedApiKey> {
     let document = Html::parse_document(html);
-    let token = labeled_value(&document, "API key token")
+    let token = ["API key token", "Токен API ключа"]
+        .iter()
+        .find_map(|label| labeled_value(&document, label))
         .filter(|value| is_api_token(value))
-        .or_else(|| base64_values(&document).into_iter().next())
         .ok_or_else(|| Error::Parse("API key token not found on ejudge page".to_string()))?;
-    let secret = labeled_value(&document, "API key secret")
-        .filter(|value| is_api_token(value))
-        .or_else(|| base64_values(&document).into_iter().nth(1));
+    let secret = ["API key secret", "Секрет API ключа"]
+        .iter()
+        .find_map(|label| labeled_value(&document, label))
+        .filter(|value| is_api_token(value));
     Ok(CreatedApiKey { token, secret })
 }
 
@@ -416,18 +459,6 @@ fn labeled_value(document: &Html, label: &str) -> Option<String> {
         }
     }
     None
-}
-
-fn base64_values(document: &Html) -> Vec<String> {
-    let selector = Selector::parse("tt").ok();
-    let Some(selector) = selector else {
-        return Vec::new();
-    };
-    document
-        .select(&selector)
-        .map(|element| element.text().collect::<String>().trim().to_string())
-        .filter(|value| is_api_token(value))
-        .collect()
 }
 
 fn is_api_token(value: &str) -> bool {

@@ -192,6 +192,41 @@ impl Database {
         // Additive migrations for databases created before Phase 2.
         self.ensure_column("runs", "submitted_date", "TEXT")?;
         self.ensure_column("deadlines", "course_id", "TEXT")?;
+        self.backfill_submitted_dates()?;
+        self.conn.execute(
+            "UPDATE meta SET value = '2' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 2",
+            [],
+        )?;
+        Ok(())
+    }
+
+    fn backfill_submitted_dates(&self) -> Result<()> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, submitted_at FROM runs \
+             WHERE submitted_date IS NULL AND submitted_at IS NOT NULL AND submitted_at <> ''",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut updates = Vec::new();
+        for row in rows {
+            let (id, raw) = row?;
+            if let Ok(value) = DateTime::parse_from_rfc3339(&raw) {
+                updates.push((id, value.with_timezone(&Local).date_naive().to_string()));
+            }
+        }
+        drop(statement);
+        if updates.is_empty() {
+            return Ok(());
+        }
+        let tx = self.conn.unchecked_transaction()?;
+        for (id, date) in updates {
+            tx.execute(
+                "UPDATE runs SET submitted_date = ?1 WHERE id = ?2",
+                params![date, id],
+            )?;
+        }
+        tx.commit()?;
         Ok(())
     }
 
@@ -203,11 +238,18 @@ impl Database {
                 return Ok(());
             }
         }
-        self.conn.execute(
+        match self.conn.execute(
             &format!("ALTER TABLE {table} ADD COLUMN {column} {definition}"),
             [],
-        )?;
-        Ok(())
+        ) {
+            Ok(_) => Ok(()),
+            Err(rusqlite::Error::SqliteFailure(_, Some(message)))
+                if message.contains("duplicate column name") =>
+            {
+                Ok(())
+            }
+            Err(error) => Err(error.into()),
+        }
     }
 
     pub fn schema_version(&self) -> Result<String> {
@@ -326,19 +368,22 @@ impl Database {
 
     /// Daily accepted activity (unique task per day) for the heatmap.
     pub fn daily_activity(&self, account_id: i64, days: u32) -> Result<Vec<DailyActivity>> {
-        let since =
-            (Local::now().date_naive() - chrono::Duration::days(i64::from(days))).to_string();
+        let since = (Local::now().date_naive()
+            - chrono::Duration::days(i64::from(days.saturating_sub(1))))
+        .to_string();
         let mut statement = self.conn.prepare(
             r#"
             SELECT
                 COALESCE(submitted_date, substr(submitted_at, 1, 10)) AS day,
-                COUNT(DISTINCT contest_id || ':' || prob_id) AS solved,
+                COUNT(DISTINCT CASE
+                    WHEN verdict IN ('OK', 'Accepted')
+                    THEN contest_id || ':' || prob_id END) AS solved,
                 COUNT(*) AS attempts,
-                COALESCE(SUM(score), 0) AS score
+                COALESCE(SUM(CASE
+                    WHEN verdict IN ('OK', 'Accepted') THEN score ELSE 0 END), 0) AS score
             FROM runs
             WHERE account_id = ?1
               AND COALESCE(submitted_date, substr(submitted_at, 1, 10)) >= ?2
-              AND verdict IN ('OK', 'Accepted')
             GROUP BY day
             ORDER BY day
             "#,
@@ -493,6 +538,12 @@ impl Database {
 
     pub fn save_deadlines(&self, course: &str, deadlines: &[Deadline]) -> Result<usize> {
         let tx = self.conn.unchecked_transaction()?;
+        // SQLite UNIQUE treats NULLs as distinct, so delete stale rows with no
+        // parsed date before re-inserting them.
+        tx.execute(
+            "DELETE FROM deadlines WHERE course_id = ?1 AND due_at IS NULL",
+            [course],
+        )?;
         for deadline in deadlines {
             let due_at = deadline.due_at.map(|value| value.to_rfc3339());
             tx.execute(
@@ -612,7 +663,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("test.db");
         let db = Database::open_path(&path).expect("db");
-        assert_eq!(db.schema_version().expect("version"), "1");
+        assert_eq!(db.schema_version().expect("version"), "2");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -662,6 +713,28 @@ mod tests {
         let upcoming = db.upcoming_deadlines(365).expect("upcoming");
         assert_eq!(upcoming.len(), 1);
         assert_eq!(upcoming[0].contest_id, 25010);
+
+        // NULL due_at must not duplicate on repeated syncs.
+        let no_date = Deadline {
+            contest_id: "25011".to_string(),
+            title: "Без даты".to_string(),
+            lesson_date: None,
+            due_raw: "no date".to_string(),
+            due_at: None,
+        };
+        db.save_deadlines("c2026", std::slice::from_ref(&no_date))
+            .expect("null deadline");
+        db.save_deadlines("c2026", std::slice::from_ref(&no_date))
+            .expect("null deadline again");
+        let count: i64 = db
+            .connection()
+            .query_row(
+                "SELECT COUNT(*) FROM deadlines WHERE contest_id = 25011",
+                [],
+                |row| row.get(0),
+            )
+            .expect("count");
+        assert_eq!(count, 1);
 
         let run = RunInfo {
             run_id: 1,
@@ -753,7 +826,13 @@ mod tests {
         assert_eq!(streak.active_days, 2);
         assert_eq!(streak.total_solved, 2);
         let activity = db.daily_activity(account, 30).expect("activity");
-        assert_eq!(activity.len(), 2);
+        assert_eq!(activity.len(), 3);
+        let failed_day = activity
+            .iter()
+            .find(|day| day.date == NaiveDate::from_ymd_opt(2026, 12, 3).expect("day"))
+            .expect("failed day");
+        assert_eq!(failed_day.solved, 0);
+        assert_eq!(failed_day.attempts, 1);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

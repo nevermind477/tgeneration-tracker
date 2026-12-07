@@ -132,6 +132,24 @@ async fn view_source_extracts_pre_block() {
 }
 
 #[tokio::test]
+async fn transport_error_does_not_leak_sid() {
+    let client = EjudgeClient::with_session_base(
+        25010,
+        "http://127.0.0.1:1",
+        "0123456789abcdef",
+        "fedcba9876543210",
+    )
+    .expect("client");
+    let error = client
+        .list_runs(None)
+        .await
+        .expect_err("must fail")
+        .to_string();
+    assert!(error.contains("ejudge request failed"));
+    assert!(!error.contains("0123456789abcdef"));
+}
+
+#[tokio::test]
 async fn login_json_surfaces_permission_denied() {
     let server = MockServer::start().await;
     Mock::given(method("POST"))

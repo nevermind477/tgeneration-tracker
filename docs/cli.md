@@ -14,7 +14,7 @@ tgen [--json] [--course c2026] [--filter c2026] <command>
 | `tgen tasks [--contest ID]` | контесты и задачи |
 | `tgen auth status` | состояние auth без секретов |
 | `tgen auth login --contest ID` | login/password → SID+EJSID в keyring |
-| `tgen auth api-key` | API key в keyring |
+| `tgen auth api-key [--contest ID]` | API key в keyring |
 | `tgen auth create-api-key --contest ID` | создать API key из SID-сессии |
 | `tgen auth logout` | удалить сессии/ключи |
 | `tgen submissions [--contest ID]` | live-список посылок ejudge |

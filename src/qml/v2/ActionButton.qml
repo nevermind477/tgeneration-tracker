@@ -9,9 +9,9 @@ Rectangle {
   implicitWidth: Math.max(88, textItem.implicitWidth + Style.space(20))
   implicitHeight: Style.space(30)
   radius: Style.cornerRadius
-  color: mouse.containsMouse ? Commons.Color.accent : Commons.Color.lighter_background
+  color: mouse.containsMouse ? Commons.Color.accent : Util.alpha(Commons.Color.foreground, 0.08)
   border.width: 1
-  border.color: Commons.Color.muted
+  border.color: Util.alpha(Commons.Color.foreground, 0.16)
 
   Text {
     id: textItem

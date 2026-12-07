@@ -97,7 +97,7 @@ Item {
           implicitWidth: statusText.implicitWidth + Style.space(12)
           implicitHeight: Style.space(22)
           radius: height / 2
-          color: Commons.Color.lighter_background
+          color: Util.alpha(Commons.Color.foreground, 0.08)
           border.width: 1
           border.color: root.service && root.service.error !== "" ? root.urgent : Commons.Color.muted
           Text {
@@ -166,7 +166,7 @@ Item {
             width: parent.width
             height: Style.space(34)
             radius: Style.cornerRadius
-            color: Commons.Color.lighter_background
+            color: Util.alpha(Commons.Color.foreground, 0.08)
             border.width: 1
             border.color: root.service && root.service.isDeadlineUrgent(modelData)
               ? root.urgent : Commons.Color.muted
@@ -221,7 +221,7 @@ Item {
             width: parent.width
             height: Style.space(30)
             radius: Style.cornerRadius
-            color: Commons.Color.lighter_background
+            color: Util.alpha(Commons.Color.foreground, 0.08)
             Text {
               anchors.left: parent.left
               anchors.leftMargin: Style.space(8)

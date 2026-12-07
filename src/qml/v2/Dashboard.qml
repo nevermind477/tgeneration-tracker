@@ -1,4 +1,5 @@
 import QtQuick
+import Quickshell
 import QtQuick.Layouts
 import qs.Commons
 import qs.Commons as Commons
@@ -94,9 +95,9 @@ FloatingWindow {
           Layout.preferredHeight: Style.space(28)
           radius: Style.cornerRadius
           color: win.activeTab === modelData.id
-            ? Commons.Color.accent : Commons.Color.lighter_background
+            ? Commons.Color.accent : Util.alpha(Commons.Color.foreground, 0.08)
           border.width: 1
-          border.color: Commons.Color.muted
+          border.color: Util.alpha(Commons.Color.foreground, 0.16)
           Text {
             id: tabText
             anchors.centerIn: parent
@@ -194,7 +195,7 @@ FloatingWindow {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Style.space(34)
                 radius: Style.cornerRadius
-                color: Commons.Color.lighter_background
+                color: Util.alpha(Commons.Color.foreground, 0.08)
                 border.width: 1
                 border.color: win.service.isDeadlineUrgent(modelData)
                   ? win.urgent : Commons.Color.muted
@@ -291,7 +292,7 @@ FloatingWindow {
               Layout.fillWidth: true
               Layout.preferredHeight: Style.space(36)
               radius: Style.cornerRadius
-              color: Commons.Color.lighter_background
+              color: Util.alpha(Commons.Color.foreground, 0.08)
               border.width: 1
               border.color: win.service.isDeadlineUrgent(modelData)
                 ? win.urgent : Commons.Color.muted
@@ -330,7 +331,7 @@ FloatingWindow {
               Layout.fillWidth: true
               Layout.preferredHeight: Style.space(32)
               radius: Style.cornerRadius
-              color: Commons.Color.lighter_background
+              color: Util.alpha(Commons.Color.foreground, 0.08)
               Text {
                 anchors.left: parent.left
                 anchors.leftMargin: Style.space(10)

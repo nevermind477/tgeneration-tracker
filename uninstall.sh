@@ -33,6 +33,12 @@ if command -v omarchy >/dev/null 2>&1; then
   fi
 fi
 
+if command -v tgen-daemon >/dev/null 2>&1; then
+  tgen-daemon stop >/dev/null 2>&1 || true
+elif [[ -x "${HOME}/.local/share/tgen/bin/tgen-daemon" ]]; then
+  "${HOME}/.local/share/tgen/bin/tgen-daemon" stop >/dev/null 2>&1 || true
+fi
+
 rm -rf "${HOME}/.config/omarchy/plugins/${PLUGIN_ID}"
 omarchy-shell shell rescanPlugins >/dev/null 2>&1 || true
 

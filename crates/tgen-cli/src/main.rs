@@ -168,6 +168,9 @@ enum AuthCommand {
         /// API key. Prefer the hidden prompt, since argv leaks into shell history.
         #[arg(long)]
         token: Option<String>,
+        /// Scope the key to a contest id (recommended).
+        #[arg(long)]
+        contest: Option<i64>,
         /// Delete the stored API key.
         #[arg(long)]
         delete: bool,
@@ -655,37 +658,40 @@ async fn sync(
     json_output: bool,
 ) -> Result<()> {
     let profile = config.account.profile.as_str();
+    let db = Database::open(paths)?;
     let auth_state = AuthState::from_env_and_session_for(paths, profile);
-    if !auth_state.is_authenticated() {
-        bail!(
-            "ejudge auth required: выполни `tgen auth login --contest 25010` \
-             или задай TGEN_EJUDGE_API_KEY"
-        );
-    }
     let login = auth_state
         .login
         .clone()
         .unwrap_or_else(|| "api-key".to_string());
-    let db = Database::open(paths)?;
     let account_id = db.ensure_account(profile, "ejudge", &login, None)?;
 
-    let contest_ids = if let Some(contest) = contest {
-        vec![contest]
-    } else {
-        let client = AlgoCoursesClient::new()?;
-        let payload = client.standings(course, filter).await?;
-        db.save_standings_cache(course, filter, &payload)?;
-        let mut ids: Vec<i64> = payload
-            .contests
-            .into_iter()
-            .map(|contest| contest.contest_id)
-            .collect();
-        ids.sort_unstable();
-        ids
-    };
+    let mut public_errors: Vec<serde_json::Value> = Vec::new();
+    let mut contest_ids = Vec::new();
 
-    let deadline_client = AlgoCoursesClient::new()?;
-    match deadline_client.deadlines(course).await {
+    let client = AlgoCoursesClient::new()?;
+    match client.standings(course, filter).await {
+        Ok(payload) => {
+            db.save_standings_cache(course, filter, &payload)?;
+            contest_ids = payload
+                .contests
+                .into_iter()
+                .map(|contest| contest.contest_id)
+                .collect();
+            contest_ids.sort_unstable();
+        }
+        Err(error) => {
+            if contest.is_none() {
+                public_errors.push(json!({ "source": "standings", "error": error.to_string() }));
+            }
+        }
+    }
+
+    if let Some(contest) = contest {
+        contest_ids = vec![contest];
+    }
+
+    match client.deadlines(course).await {
         Ok(deadlines) => {
             let saved = db.save_deadlines(course, &deadlines)?;
             if !json_output {
@@ -693,10 +699,34 @@ async fn sync(
             }
         }
         Err(error) => {
+            public_errors.push(json!({ "source": "deadlines", "error": error.to_string() }));
             if !json_output {
                 eprintln!("warning: deadlines not synced: {error}");
             }
         }
+    }
+
+    if !auth_state.is_authenticated() {
+        let report = json!({
+            "ok": true,
+            "auth_required": true,
+            "account_id": account_id,
+            "profile": profile,
+            "contests": contest_ids,
+            "runs": 0,
+            "errors": public_errors,
+            "message": "public standings/deadlines synced; ejudge auth is required for runs",
+        });
+        if json_output {
+            print_json(&report)?;
+        } else {
+            println!("public standings/deadlines synced");
+            println!(
+                "ejudge auth required for runs: tgen auth login --contest 25010 \
+                 или TGEN_EJUDGE_API_KEY"
+            );
+        }
+        return Ok(());
     }
 
     if contest_ids.is_empty() {
@@ -705,17 +735,33 @@ async fn sync(
 
     let mut total = 0usize;
     let mut per_contest = Vec::new();
+    let mut errors = public_errors;
     for contest_id in contest_ids {
-        let client = ejudge_client(paths, profile, contest_id).await?;
-        let runs = client
-            .list_runs(None)
-            .await
-            .with_context(|| format!("list runs for contest {contest_id}"))?;
-        let count = db.upsert_runs(account_id, contest_id, &runs)?;
-        total += count;
-        per_contest.push(json!({ "contest_id": contest_id, "runs": count }));
-        if !json_output {
-            println!("contest {contest_id}: {count} runs");
+        let client = match ejudge_client_for_sync(paths, profile, contest_id).await {
+            Ok(client) => client,
+            Err(error) => {
+                errors.push(json!({ "contest_id": contest_id, "error": error.to_string() }));
+                if !json_output {
+                    eprintln!("contest {contest_id}: auth error: {error}");
+                }
+                continue;
+            }
+        };
+        match client.list_runs(None).await {
+            Ok(runs) => {
+                let count = db.upsert_runs(account_id, contest_id, &runs)?;
+                total += count;
+                per_contest.push(json!({ "contest_id": contest_id, "runs": count }));
+                if !json_output {
+                    println!("contest {contest_id}: {count} runs");
+                }
+            }
+            Err(error) => {
+                errors.push(json!({ "contest_id": contest_id, "error": error.to_string() }));
+                if !json_output {
+                    eprintln!("contest {contest_id}: {error}");
+                }
+            }
         }
         tokio::time::sleep(Duration::from_millis(250)).await;
     }
@@ -724,10 +770,12 @@ async fn sync(
     let streak = db.streak(account_id, today)?;
     let report = json!({
         "ok": true,
+        "auth_required": false,
         "account_id": account_id,
         "profile": profile,
         "contests": per_contest,
         "runs": total,
+        "errors": errors,
         "streak": streak,
     });
 
@@ -742,6 +790,9 @@ async fn sync(
             "streak: current={}, max={}, active_days={}",
             streak.current, streak.max, streak.active_days
         );
+        if !errors.is_empty() {
+            eprintln!("{} contest(s) failed; see --json", errors.len());
+        }
     }
     Ok(())
 }
@@ -895,6 +946,9 @@ async fn auth_command(
 
             if insecure_store {
                 let session = Session::from_login(&result);
+                // A keyring session would win over the file in ejudge_client;
+                // remove it so the explicitly requested file store is used.
+                let _ = auth::delete_keyring_session(profile);
                 auth::save_session_insecure(paths, &session)?;
                 println!(
                     "warning: SID сохранён в {} (0600). Для продакшена используй keyring/API key.",
@@ -917,9 +971,13 @@ async fn auth_command(
             }
             Ok(())
         }
-        AuthCommand::ApiKey { token, delete } => {
+        AuthCommand::ApiKey {
+            token,
+            contest,
+            delete,
+        } => {
             if delete {
-                let removed = auth::keyring_delete(profile, auth::KIND_API_KEY)?;
+                let removed = auth::delete_keyring_api_keys(profile)?;
                 println!(
                     "{}",
                     if removed {
@@ -944,7 +1002,7 @@ async fn auth_command(
             if token.is_empty() {
                 bail!("пустой API key");
             }
-            auth::keyring_store(profile, auth::KIND_API_KEY, token)?;
+            auth::store_keyring_api_key(profile, contest, token)?;
             println!("API key сохранён в keyring (profile {profile})");
             Ok(())
         }
@@ -967,17 +1025,16 @@ async fn auth_command(
                     "нужна SID-сессия: выполни `tgen auth login --contest <id>` \
                      (API key нельзя создать с помощью другого API key)",
                 )?;
+            if !auth::keyring_available() {
+                bail!(
+                    "keyring недоступен; сначала настрой Secret Service/Keychain, \
+                     иначе созданный ключ будет негде хранить"
+                );
+            }
             let client =
                 EjudgeClient::with_session(contest_id, session.sid.clone(), session.ejsid.clone())?;
             let created = client.create_api_key(duration).await?;
-            if !auth::keyring_available() {
-                bail!(
-                    "keyring недоступен; созданный token не сохранён. \
-                     Задай TGEN_EJUDGE_API_KEY={} вручную",
-                    created.token
-                );
-            }
-            auth::keyring_store(profile, auth::KIND_API_KEY, &created.token)?;
+            auth::store_keyring_api_key(profile, Some(contest_id), &created.token)?;
             println!(
                 "API key создан и сохранён в keyring (profile {profile}, contest {contest_id})"
             );
@@ -992,7 +1049,7 @@ async fn auth_command(
         }
         AuthCommand::Logout => {
             let removed_file = auth::clear_session(paths)?;
-            let removed_key = auth::keyring_delete(profile, auth::KIND_API_KEY)?;
+            let removed_key = auth::delete_keyring_api_keys(profile)?;
             let removed_sid = auth::delete_keyring_session(profile)?;
             println!(
                 "file session: {}, api key: {}, sid: {}",
@@ -1020,13 +1077,23 @@ async fn daemon_command(paths: &Paths, command: DaemonCommand, _json_output: boo
                 let daemon = sibling
                     .filter(|path| path.exists())
                     .unwrap_or_else(|| std::path::PathBuf::from("tgen-daemon"));
-                std::process::Command::new(&daemon)
+                let mut detached = std::process::Command::new("setsid");
+                detached
+                    .arg("-f")
+                    .arg(&daemon)
                     .arg("run")
                     .stdin(std::process::Stdio::null())
                     .stdout(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
-                    .spawn()
-                    .with_context(|| format!("start {}", daemon.display()))?;
+                    .stderr(std::process::Stdio::null());
+                if detached.spawn().is_err() {
+                    std::process::Command::new(&daemon)
+                        .arg("run")
+                        .stdin(std::process::Stdio::null())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .with_context(|| format!("start {}", daemon.display()))?;
+                }
                 for _ in 0..20 {
                     tokio::time::sleep(Duration::from_millis(150)).await;
                     if tokio::net::UnixStream::connect(&socket).await.is_ok() {
@@ -1073,6 +1140,28 @@ fn print_config(paths: &Paths, config: &Config, json_output: bool) -> Result<()>
     Ok(())
 }
 
+async fn ejudge_client_for_sync(
+    paths: &Paths,
+    profile: &str,
+    contest_id: i64,
+) -> Result<EjudgeClient> {
+    // For multi-contest sync, login/password is the only reliable path when
+    // API keys are contest-scoped. Prefer it over a single generic key.
+    if let (Ok(login), Ok(password)) = (
+        std::env::var(auth::ENV_LOGIN),
+        std::env::var(auth::ENV_PASSWORD),
+    ) {
+        let client = EjudgeClient::new(contest_id)?;
+        let result = client.login_json(&login, &password).await?;
+        return Ok(EjudgeClient::with_session(
+            contest_id,
+            result.sid,
+            result.ejsid,
+        )?);
+    }
+    ejudge_client(paths, profile, contest_id).await
+}
+
 async fn ejudge_client(paths: &Paths, profile: &str, contest_id: i64) -> Result<EjudgeClient> {
     if let Ok(token) = std::env::var(auth::ENV_API_KEY)
         && !token.is_empty()
@@ -1085,9 +1174,13 @@ async fn ejudge_client(paths: &Paths, profile: &str, contest_id: i64) -> Result<
     ) {
         let client = EjudgeClient::new(contest_id)?;
         let result = client.login_json(&login, &password).await?;
-        return Ok(EjudgeClient::with_sid(contest_id, result.sid)?);
+        return Ok(EjudgeClient::with_session(
+            contest_id,
+            result.sid,
+            result.ejsid,
+        )?);
     }
-    if let Some(token) = auth::keyring_load(profile, auth::KIND_API_KEY)? {
+    if let Some(token) = auth::load_keyring_api_key(profile, contest_id)? {
         return Ok(EjudgeClient::with_bearer(contest_id, token)?);
     }
     if let Some(session) = auth::load_keyring_session(profile, Some(contest_id))? {

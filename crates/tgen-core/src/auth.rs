@@ -15,8 +15,10 @@ pub const ENV_CONTEST: &str = "TGEN_EJUDGE_CONTEST";
 pub const KEYRING_SERVICE: &str = "tgeneration-tracker";
 pub const KEYRING_HOST: &str = "ejudge.algocourses.ru";
 pub const KIND_API_KEY: &str = "ejudge_api_key";
+pub const KIND_API_KEY_INDEX: &str = "ejudge_api_key_index";
 pub const KIND_SID: &str = "ejudge_sid";
 pub const KIND_SESSION: &str = "ejudge_session";
+pub const KIND_SESSION_INDEX: &str = "ejudge_session_index";
 
 /// Non-secret view of the current authentication state.
 #[derive(Debug, Clone, Default)]
@@ -136,6 +138,11 @@ impl Session {
             saved_at: Utc::now(),
         }
     }
+
+    pub fn is_expired(&self) -> bool {
+        self.expire
+            .is_some_and(|expire| expire <= Utc::now().timestamp())
+    }
 }
 
 pub fn load_session(paths: &Paths) -> Result<Option<Session>> {
@@ -144,7 +151,11 @@ pub fn load_session(paths: &Paths) -> Result<Option<Session>> {
         return Ok(None);
     }
     let text = std::fs::read_to_string(&path)?;
-    let session = serde_json::from_str(&text)?;
+    let session: Session = serde_json::from_str(&text)?;
+    if session.is_expired() {
+        tracing::warn!("stored ejudge session is expired; run `tgen auth login`");
+        return Ok(None);
+    }
     Ok(Some(session))
 }
 
@@ -280,6 +291,48 @@ pub fn keyring_delete(_profile: &str, _kind: &str) -> Result<bool> {
     Ok(false)
 }
 
+/// Store an ejudge API key, optionally scoped to a contest.
+pub fn store_keyring_api_key(profile: &str, contest_id: Option<i64>, token: &str) -> Result<()> {
+    if let Some(contest_id) = contest_id {
+        keyring_store(profile, &format!("{KIND_API_KEY}:{contest_id}"), token)?;
+        let mut contests: Vec<i64> = keyring_load(profile, KIND_API_KEY_INDEX)?
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        if !contests.contains(&contest_id) {
+            contests.push(contest_id);
+            contests.sort_unstable();
+        }
+        keyring_store(
+            profile,
+            KIND_API_KEY_INDEX,
+            &serde_json::to_string(&contests)?,
+        )?;
+    }
+    keyring_store(profile, KIND_API_KEY, token)
+}
+
+/// Delete generic and per-contest API keys.
+pub fn delete_keyring_api_keys(profile: &str) -> Result<bool> {
+    let mut removed = keyring_delete(profile, KIND_API_KEY)?;
+    if let Some(raw) = keyring_load(profile, KIND_API_KEY_INDEX)? {
+        if let Ok(contests) = serde_json::from_str::<Vec<i64>>(&raw) {
+            for contest in contests {
+                removed |= keyring_delete(profile, &format!("{KIND_API_KEY}:{contest}"))?;
+            }
+        }
+        removed |= keyring_delete(profile, KIND_API_KEY_INDEX)?;
+    }
+    Ok(removed)
+}
+
+/// Load the best API key for a contest: per-contest first, then generic.
+pub fn load_keyring_api_key(profile: &str, contest_id: i64) -> Result<Option<String>> {
+    if let Some(token) = keyring_load(profile, &format!("{KIND_API_KEY}:{contest_id}"))? {
+        return Ok(Some(token));
+    }
+    keyring_load(profile, KIND_API_KEY)
+}
+
 /// Load the stored ejudge session (SID + EJSID) from keyring.
 ///
 /// Tries a per-contest entry first, then the generic one.
@@ -296,28 +349,49 @@ pub fn load_keyring_session(profile: &str, contest_id: Option<i64>) -> Result<Op
         if let Some(json) = keyring_load(profile, &kind)?
             && let Ok(session) = serde_json::from_str::<Session>(&json)
         {
+            if session.is_expired() {
+                continue;
+            }
             return Ok(Some(session));
         }
     }
     Ok(None)
 }
 
-/// Store a SID+EJSID session in keyring (generic + per-contest).
+/// Store a SID+EJSID session in keyring (generic + per-contest + index).
 pub fn store_keyring_session(profile: &str, session: &Session) -> Result<()> {
     let json = serde_json::to_string(session)?;
+    let per_contest = format!("{KIND_SESSION}:{}", session.contest_id);
+    keyring_store(profile, &per_contest, &json)?;
     keyring_store(profile, KIND_SESSION, &json)?;
+
+    let mut contests: Vec<i64> = keyring_load(profile, KIND_SESSION_INDEX)?
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    if !contests.contains(&session.contest_id) {
+        contests.push(session.contest_id);
+        contests.sort_unstable();
+    }
     keyring_store(
         profile,
-        &format!("{KIND_SESSION}:{}", session.contest_id),
-        &json,
+        KIND_SESSION_INDEX,
+        &serde_json::to_string(&contests)?,
     )?;
     Ok(())
 }
 
-/// Delete generic session keys. Per-contest entries are cleaned on next
-/// successful login/logout when their contest id is known.
+/// Delete all keyring sessions, including per-contest entries.
 pub fn delete_keyring_session(profile: &str) -> Result<bool> {
-    let mut removed = keyring_delete(profile, KIND_SESSION)?;
+    let mut removed = false;
+    if let Some(raw) = keyring_load(profile, KIND_SESSION_INDEX)? {
+        if let Ok(contests) = serde_json::from_str::<Vec<i64>>(&raw) {
+            for contest in contests {
+                removed |= keyring_delete(profile, &format!("{KIND_SESSION}:{contest}"))?;
+            }
+        }
+        removed |= keyring_delete(profile, KIND_SESSION_INDEX)?;
+    }
+    removed |= keyring_delete(profile, KIND_SESSION)?;
     // Legacy raw SID keys from early v2 builds.
     removed |= keyring_delete(profile, KIND_SID)?;
     Ok(removed)
@@ -370,6 +444,58 @@ mod tests {
         );
         assert!(keyring_delete(&profile, KIND_SID).expect("delete"));
         assert_eq!(keyring_load(&profile, KIND_SID).expect("load"), None);
+    }
+
+    #[test]
+    fn keyring_session_index_deletes_per_contest_entries() {
+        if !keyring_available() {
+            return;
+        }
+        let profile = format!("test-session-{}", std::process::id());
+        let make = |contest_id| Session {
+            login: "1".to_string(),
+            sid: format!("sid-{contest_id}"),
+            ejsid: format!("ejsid-{contest_id}"),
+            contest_id,
+            expire: None,
+            saved_at: Utc::now(),
+        };
+        store_keyring_session(&profile, &make(1)).expect("store 1");
+        store_keyring_session(&profile, &make(2)).expect("store 2");
+        assert!(
+            load_keyring_session(&profile, Some(1))
+                .expect("load 1")
+                .is_some()
+        );
+        assert!(
+            load_keyring_session(&profile, Some(2))
+                .expect("load 2")
+                .is_some()
+        );
+        assert!(delete_keyring_session(&profile).expect("delete"));
+        assert!(
+            load_keyring_session(&profile, Some(1))
+                .expect("load 1")
+                .is_none()
+        );
+        assert!(
+            load_keyring_session(&profile, Some(2))
+                .expect("load 2")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn expired_session_is_rejected() {
+        let session = Session {
+            login: "1".to_string(),
+            sid: "sid".to_string(),
+            ejsid: "ejsid".to_string(),
+            contest_id: 1,
+            expire: Some(Utc::now().timestamp() - 1),
+            saved_at: Utc::now(),
+        };
+        assert!(session.is_expired());
     }
 
     #[cfg(unix)]

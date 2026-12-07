@@ -19,9 +19,11 @@ need() {
   command -v "$1" >/dev/null 2>&1 || { log "missing dependency: $1"; exit 1; }
 }
 
+VERSION="$(jq -r '.version' "${REPO_DIR}/manifest.json" 2>/dev/null || echo "")"
 if [[ -x "${BIN_DIR}/tgen" && -x "${BIN_DIR}/tgen-daemon" ]]; then
-  if "${BIN_DIR}/tgen" --version >/dev/null 2>&1; then
-    log "already installed: $("${BIN_DIR}/tgen" --version)"
+  INSTALLED="$("${BIN_DIR}/tgen" --version 2>/dev/null || true)"
+  if [[ -n "${VERSION}" && "${INSTALLED}" == *"${VERSION}"* && "${TGEN_FORCE_BUILD:-0}" != "1" ]]; then
+    log "already installed: ${INSTALLED}"
     exit 0
   fi
 fi

@@ -68,6 +68,12 @@ Item {
         loading = false
         return
       }
+      if (message.type === "bye") {
+        daemonConnected = false
+        error = "daemon остановлен"
+        loading = false
+        return
+      }
     } catch (e) {
       error = "Некорректный ответ daemon"
       loading = false
@@ -108,10 +114,10 @@ Item {
 
   function verdictColor(verdict) {
     var value = String(verdict || "")
-    if (value === "OK" || value === "Accepted") return Commons.Color.green
+    if (value === "OK" || value === "Accepted") return Commons.Color.accent
     if (value === "WA" || value === "TL" || value === "ML" || value === "RTE" || value === "CE")
-      return Commons.Color.red
-    if (value === "Partial") return Commons.Color.yellow
+      return Commons.Color.urgent
+    if (value === "Partial") return Commons.Color.muted
     return Commons.Color.muted
   }
 
