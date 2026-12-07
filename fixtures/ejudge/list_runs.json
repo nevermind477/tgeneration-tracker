@@ -1,0 +1,31 @@
+{
+  "ok": true,
+  "server_time": 1790000000,
+  "result": {
+    "runs": [
+      {
+        "run_id": 1001,
+        "prob_id": 1,
+        "run_time": 1789990000,
+        "status": 0,
+        "failed_test": 5,
+        "passed_tests": 4,
+        "score": 40
+      },
+      {
+        "run_id": 1002,
+        "prob_id": 1,
+        "run_time": 1789995000,
+        "status": 8,
+        "passed_tests": 10,
+        "score": 100
+      },
+      {
+        "run_id": 1003,
+        "prob_id": 2,
+        "run_time": 1790000000,
+        "status": 5
+      }
+    ]
+  }
+}

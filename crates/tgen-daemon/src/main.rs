@@ -1,0 +1,201 @@
+use std::process::ExitCode;
+
+use anyhow::{Context, Result};
+use clap::{Parser, Subcommand};
+use serde_json::{Value, json};
+use tgen_core::auth::AuthState;
+use tgen_core::config::Config;
+use tgen_core::paths::Paths;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tracing_subscriber::EnvFilter;
+
+#[derive(Debug, Parser)]
+#[command(
+    name = "tgen-daemon",
+    version = tgen_core::VERSION,
+    about = "T-Generation Tracker background daemon (Phase 2 skeleton)"
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Run the daemon in the foreground.
+    Run,
+    /// Print daemon status.
+    Status,
+    /// Ask the daemon to stop.
+    Stop,
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    init_tracing();
+    match run().await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("error: {error:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+async fn run() -> Result<()> {
+    let cli = Cli::parse();
+    match cli.command {
+        Command::Run => run_server().await,
+        Command::Status => client_request("state").await,
+        Command::Stop => client_request("shutdown").await,
+    }
+}
+
+#[cfg(unix)]
+async fn run_server() -> Result<()> {
+    use tokio::net::UnixListener;
+
+    let paths = Paths::new()?;
+    paths.ensure_dirs()?;
+    let socket = paths.socket_file();
+    if socket.exists() {
+        std::fs::remove_file(&socket).ok();
+    }
+    let listener =
+        UnixListener::bind(&socket).with_context(|| format!("bind {}", socket.display()))?;
+    println!(
+        "tgen-daemon {} listening on {}",
+        tgen_core::VERSION,
+        socket.display()
+    );
+
+    loop {
+        let (stream, _) = listener.accept().await?;
+        let socket_for_task = socket.clone();
+        tokio::spawn(async move {
+            let (reader, mut writer) = stream.into_split();
+            let mut lines = BufReader::new(reader).lines();
+
+            let hello = json!({
+                "type": "hello",
+                "v": 1,
+                "app": "tgen",
+                "version": tgen_core::VERSION,
+                "pid": std::process::id(),
+                "capabilities": ["state", "refresh", "shutdown"],
+            });
+            if write_line(&mut writer, &hello).await.is_err() {
+                return;
+            }
+            if let Ok(state) = build_state() {
+                let _ = write_line(&mut writer, &state).await;
+            }
+
+            while let Ok(Some(line)) = lines.next_line().await {
+                let command = serde_json::from_str::<Value>(&line)
+                    .unwrap_or_else(|_| json!({ "type": "error", "message": "invalid json" }));
+                let kind = command
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                match kind {
+                    "state" | "refresh" => {
+                        if let Ok(state) = build_state() {
+                            let _ = write_line(&mut writer, &state).await;
+                        }
+                    }
+                    "shutdown" => {
+                        let _ = write_line(&mut writer, &json!({"type": "bye"})).await;
+                        let _ = std::fs::remove_file(&socket_for_task);
+                        std::process::exit(0);
+                    }
+                    "ping" => {
+                        let _ = write_line(&mut writer, &json!({"type": "pong"})).await;
+                    }
+                    _ => {
+                        let _ = write_line(
+                            &mut writer,
+                            &json!({"type": "error", "message": "unknown command"}),
+                        )
+                        .await;
+                    }
+                }
+            }
+        });
+    }
+}
+
+#[cfg(not(unix))]
+async fn run_server() -> Result<()> {
+    anyhow::bail!("tgen-daemon UDS transport is Unix-only in Phase 2; named pipe is TODO")
+}
+
+#[cfg(unix)]
+async fn client_request(command: &str) -> Result<()> {
+    use tokio::net::UnixStream;
+
+    let paths = Paths::new()?;
+    let socket = paths.socket_file();
+    let stream = UnixStream::connect(&socket)
+        .await
+        .with_context(|| format!("connect {}", socket.display()))?;
+    let (reader, mut writer) = stream.into_split();
+    write_line(&mut writer, &json!({ "type": command })).await?;
+    let mut lines = BufReader::new(reader).lines();
+    if let Ok(Some(line)) = lines.next_line().await {
+        println!("{line}");
+    }
+    Ok(())
+}
+
+#[cfg(not(unix))]
+async fn client_request(_command: &str) -> Result<()> {
+    anyhow::bail!("tgen-daemon UDS transport is Unix-only in Phase 2")
+}
+
+fn build_state() -> Result<Value> {
+    let paths = Paths::new()?;
+    let config = Config::load(&paths)?;
+    let auth = AuthState::from_env_and_session(&paths);
+    Ok(json!({
+        "type": "state",
+        "v": 1,
+        "generated_at": chrono_now(),
+        "daemon": { "pid": std::process::id(), "version": tgen_core::VERSION },
+        "account": {
+            "profile": config.account.profile,
+            "course": config.account.course,
+            "filter": config.account.filter,
+            "student": config.account.student,
+            "authenticated": auth.is_authenticated(),
+            "auth_method": auth.summary(),
+        },
+        "ui": config.ui,
+        "sync": config.sync,
+        "notifications": config.notifications,
+    }))
+}
+
+fn chrono_now() -> String {
+    // Keep the skeleton dependency-light; real timestamps land with chrono/jiff.
+    format!("{:?}", std::time::SystemTime::now())
+}
+
+#[cfg(unix)]
+async fn write_line<W: AsyncWriteExt + Unpin>(
+    writer: &mut W,
+    value: &Value,
+) -> std::io::Result<()> {
+    let mut line = serde_json::to_vec(value).unwrap_or_default();
+    line.push(b'\n');
+    writer.write_all(&line).await
+}
+
+fn init_tracing() {
+    let filter =
+        EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("tgen_daemon=info"));
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_target(false)
+        .try_init();
+}

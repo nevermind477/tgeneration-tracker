@@ -1,0 +1,22 @@
+# Example config for ~/.config/tgen/config.toml
+# Secrets are NOT stored here. Use env/keyring.
+
+[account]
+profile = "default"
+course = "c2026"
+filter = "c2026"
+student = "Тимофей Вилков"
+
+[sync]
+refresh_interval_minutes = 15
+concurrency = 3
+
+[ui]
+heatmap_period = "6m"
+language = "ru"
+default_view = "compact"
+
+[notifications]
+enabled = true
+deadline_hours = [24, 3, 0]
+# quiet_hours = "23:00-08:00"

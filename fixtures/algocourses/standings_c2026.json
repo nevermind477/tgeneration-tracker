@@ -1,0 +1,58 @@
+{
+  "contests": [
+    {
+      "contest_id": 25009,
+      "task_number": 11,
+      "name": "Линейные алгоритмы 2",
+      "is_acm": false,
+      "problems": [
+        { "short": "A", "long": "Сумма массива" },
+        { "short": "B", "long": "Префиксные суммы" }
+      ]
+    },
+    {
+      "contest_id": 25010,
+      "task_number": 13,
+      "name": "Графы 1",
+      "is_acm": false,
+      "problems": [
+        { "short": "A", "long": "От списка ребер к матрице смежности" },
+        { "short": "B", "long": "Степени вершин" }
+      ]
+    }
+  ],
+  "filters": [
+    { "tag": "c2026", "name": "Все" },
+    { "tag": "bs2026", "name": "Параллель BS" }
+  ],
+  "selected_filter": "c2026",
+  "standings": [
+    {
+      "name": "Иванов Иван",
+      "place": "1",
+      "score": 100,
+      "per_contests": [
+        { "tasks": [1, 1], "upsolving": [1, 1], "score": 2 },
+        { "tasks": [1, 1], "upsolving": [1, 1], "score": 2 }
+      ]
+    },
+    {
+      "name": "Петров Пётр",
+      "place": "2-3",
+      "score": 80,
+      "per_contests": [
+        { "tasks": [1, 0], "upsolving": [1, 0], "score": 1 },
+        { "tasks": [1, 1], "upsolving": [1, 1], "score": 2 }
+      ]
+    },
+    {
+      "name": "Сидоров Сидор",
+      "place": "2-3",
+      "score": 80,
+      "per_contests": [
+        { "tasks": [1, 1], "upsolving": [1, 1], "score": 2 },
+        { "tasks": [1, 0], "upsolving": [1, 0], "score": 1 }
+      ]
+    }
+  ]
+}

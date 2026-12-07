@@ -1,0 +1,11 @@
+{
+  "ok": false,
+  "server_time": 1790000000,
+  "action": "login-json",
+  "error": {
+    "num": 29,
+    "symbol": "ERR_PERMISSION_DENIED",
+    "message": "Permission denied",
+    "log_id": "deadbeef"
+  }
+}

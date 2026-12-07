@@ -1,0 +1,15 @@
+{
+  "ok": true,
+  "server_time": 1790000000,
+  "action": "login-json",
+  "result": {
+    "user_id": 100001,
+    "user_login": "100001",
+    "user_name": "Иванов Иван",
+    "session": "0000000000000001-0000000000000002",
+    "SID": "0000000000000001",
+    "EJSID": "0000000000000002",
+    "contest_id": 25010,
+    "expire": 1790086400
+  }
+}

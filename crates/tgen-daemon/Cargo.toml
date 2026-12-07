@@ -1,0 +1,22 @@
+[package]
+name = "tgen-daemon"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "T-Generation Tracker background daemon"
+
+[[bin]]
+name = "tgen-daemon"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true
+tgen-core = { path = "../tgen-core" }
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

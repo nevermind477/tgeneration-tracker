@@ -1,6 +1,29 @@
-__pycache__/
-*.py[cod]
-*.db
-*.sqlite
-*.log
+# Rust
+/target/
+**/*.rs.bk
+**/*.rs.tmp
+
+# Local env / secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+session.json
+cookies.json
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
 .DS_Store
+Thumbs.db
+
+# Project runtime
+/.tgen/
+*.db
+*.db-shm
+*.db-wal

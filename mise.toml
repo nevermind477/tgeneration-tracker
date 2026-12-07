@@ -1,0 +1,23 @@
+[tools]
+rust = "stable"
+node = "22"
+
+[tasks.check]
+description = "Format check, clippy, tests"
+run = """
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+"""
+
+[tasks.fmt]
+description = "Format Rust code"
+run = "cargo fmt"
+
+[tasks.test]
+description = "Run tests"
+run = "cargo test"
+
+[tasks.doctor]
+description = "Run tgen doctor"
+run = "cargo run -p tgen-cli -- doctor"
