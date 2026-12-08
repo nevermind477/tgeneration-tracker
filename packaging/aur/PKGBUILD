@@ -1,0 +1,32 @@
+# Maintainer: T-Generation Community
+pkgname=tgen-git
+pkgver=r1.0
+pkgrel=1
+pkgdesc="T-Generation Tracker CLI and daemon (Rust, v2 branch)"
+arch=('x86_64' 'aarch64')
+url="https://github.com/nevermind477/tgeneration-tracker"
+license=('MIT')
+depends=('gcc-libs')
+makedepends=('cargo' 'rust')
+provides=('tgen')
+conflicts=('tgen' 'tgen-bin')
+source=("git+${url}.git#branch=v2-rust")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd "${srcdir}/tgeneration-tracker"
+  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
+}
+
+build() {
+  cd "${srcdir}/tgeneration-tracker"
+  cargo build --locked --release -p tgen-cli -p tgen-daemon
+}
+
+package() {
+  cd "${srcdir}/tgeneration-tracker"
+  install -Dm755 target/release/tgen "${pkgdir}/usr/bin/tgen"
+  install -Dm755 target/release/tgen-daemon "${pkgdir}/usr/bin/tgen-daemon"
+  install -Dm644 README.md "${pkgdir}/usr/share/doc/tgen/README.md"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/tgen/LICENSE"
+}

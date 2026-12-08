@@ -64,7 +64,7 @@ cargo install --locked --path crates/tgen-cli
 export PATH="$HOME/.local/share/tgen/bin:$PATH"
 ```
 
-Упаковка AUR/Nix/Homebrew/deb/rpm/Scoop/WinGet — в разработке.
+Arch: `yay -S tgen-git` · Nix: `nix run github:nevermind477/tgeneration-tracker#tgen` · остальные — в `packaging/README.md`.
 
 ## Быстрый старт
 
@@ -105,6 +105,11 @@ omarchy-shell shell rescanPlugins
 
 В баре — shield/T, tooltip с местом/баллами/streak/дедлайном.
 ЛКМ — popover, ПКМ — expanded, средняя кнопка — refresh.
+
+## Редакторы
+
+- Neovim: `integrations/nvim` — `:TgenStatus`, `:TgenDeadlines`, `:TgenTasks`, `:TgenSubmit`, `:TgenWatch`.
+- Vim: `integrations/vim` — `:TgenStatus`, `:TgenDeadlines`, `:TgenSubmit`.
 
 ## Документация
 

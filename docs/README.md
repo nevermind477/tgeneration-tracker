@@ -8,6 +8,9 @@
 - [Авторизация](auth.md)
 - [CLI](cli.md)
 - [Omarchy UI v2](ui/omarchy-integration.md)
+- [Neovim](../integrations/nvim/README.md)
+- [Vim](../integrations/vim/README.md)
+- [Упаковка](../packaging/README.md)
 
 ## Для агентов
 
