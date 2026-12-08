@@ -616,6 +616,41 @@ KeyboardPanel {
           }
 
           Text {
+            text: "Профиль и параллель. После смены параллели выполни `tgen sync`, "
+              + "чтобы подтянуть её таблицу и дедлайны."
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+          }
+          TextField {
+            Layout.fillWidth: true
+            placeholderText: "ФИО ученика"
+            text: win.service ? win.service.studentName : ""
+            onEditingFinished: if (win.service && text !== win.service.studentName)
+              win.service.updateSettings({ student: text })
+          }
+          RowLayout {
+            spacing: Style.space(6)
+            TextField {
+              Layout.preferredWidth: 180
+              placeholderText: "параллель (c2026)"
+              text: win.service ? win.service.course : ""
+              onEditingFinished: if (win.service && text !== win.service.course)
+                win.service.updateSettings({ course: text, filter: text })
+            }
+            TextField {
+              Layout.preferredWidth: 180
+              placeholderText: "фильтр (c2026)"
+              text: win.service ? win.service.filter : ""
+              onEditingFinished: if (win.service && text !== win.service.filter)
+                win.service.updateSettings({ filter: text })
+            }
+            Item { Layout.fillWidth: true }
+          }
+
+          Text {
             text: "Период календаря влияет на размер и количество квадратиков. "
               + "«3м» — крупнее и меньше, «Всё» — вся история."
             color: win.dimFg

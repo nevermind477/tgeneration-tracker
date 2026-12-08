@@ -497,6 +497,48 @@ impl Database {
         Ok(count)
     }
 
+    /// Deadlines due within `horizon_hours`, with notification flags.
+    pub fn pending_notifications(&self, horizon_hours: i64) -> Result<Vec<DeadlineNotice>> {
+        let now = Utc::now().to_rfc3339();
+        let horizon = (Utc::now() + chrono::Duration::hours(horizon_hours)).to_rfc3339();
+        let mut statement = self.conn.prepare(
+            r#"
+            SELECT contest_id, title, due_at, due_raw,
+                   notified_24h, notified_3h, notified_0h
+            FROM deadlines
+            WHERE due_at IS NOT NULL AND due_at >= ?1 AND due_at <= ?2
+            ORDER BY due_at ASC
+            "#,
+        )?;
+        let rows = statement.query_map(params![now, horizon], |row| {
+            Ok(DeadlineNotice {
+                contest_id: row.get(0)?,
+                title: row.get(1)?,
+                due_at: row.get(2)?,
+                due_raw: row.get(3)?,
+                notified_24h: row.get::<_, i64>(4)? != 0,
+                notified_3h: row.get::<_, i64>(5)? != 0,
+                notified_0h: row.get::<_, i64>(6)? != 0,
+            })
+        })?;
+        rows.collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(Into::into)
+    }
+
+    pub fn mark_deadline_notified(&self, contest_id: i64, due_at: &str, level: &str) -> Result<()> {
+        let column = match level {
+            "24h" => "notified_24h",
+            "3h" => "notified_3h",
+            "0h" => "notified_0h",
+            _ => return Err(Error::Config(format!("unknown notification level {level}"))),
+        };
+        self.conn.execute(
+            &format!("UPDATE deadlines SET {column} = 1 WHERE contest_id = ?1 AND due_at = ?2"),
+            params![contest_id, due_at],
+        )?;
+        Ok(())
+    }
+
     pub fn save_standings_cache(
         &self,
         course: &str,
@@ -729,6 +771,17 @@ pub struct StreakSummary {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct DeadlineNotice {
+    pub contest_id: i64,
+    pub title: String,
+    pub due_at: String,
+    pub due_raw: String,
+    pub notified_24h: bool,
+    pub notified_3h: bool,
+    pub notified_0h: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DeadlineRow {
     pub contest_id: i64,
     pub title: String,
@@ -829,6 +882,34 @@ mod tests {
             )
             .expect("count");
         assert_eq!(count, 1);
+
+        let soon = Deadline {
+            contest_id: "25012".to_string(),
+            title: "Скоро".to_string(),
+            lesson_date: None,
+            due_raw: "soon".to_string(),
+            due_at: Some(Utc::now() + chrono::Duration::hours(20)),
+        };
+        db.save_deadlines("c2026", &[soon])
+            .expect("pending deadline");
+        let pending = db.pending_notifications(24).expect("pending");
+        assert!(pending.iter().any(|item| item.contest_id == 25012));
+        let due = pending
+            .iter()
+            .find(|item| item.contest_id == 25012)
+            .expect("pending item")
+            .due_at
+            .clone();
+        db.mark_deadline_notified(25012, &due, "24h")
+            .expect("mark notified");
+        let pending = db.pending_notifications(24).expect("pending again");
+        assert!(
+            pending
+                .iter()
+                .find(|item| item.contest_id == 25012)
+                .expect("item")
+                .notified_24h
+        );
 
         let run = RunInfo {
             run_id: 1,

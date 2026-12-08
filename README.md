@@ -17,6 +17,7 @@ Rust-трекер для **Omarchy 4 / Quickshell**: место и баллы в
 - Отправка решений из терминала/stdin, dry-run по умолчанию.
 - Тонкий Omarchy QML v2: bar, popover, expanded dashboard.
 - Rust daemon + NDJSON socket. **Без Python.**
+- Уведомления о дедлайнах (24ч/3ч/30м) через daemon.
 
 ## Требования
 

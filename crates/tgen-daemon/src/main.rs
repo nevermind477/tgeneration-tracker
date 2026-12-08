@@ -105,6 +105,8 @@ async fn run_server() -> Result<()> {
         socket.display()
     );
 
+    tokio::spawn(async { notification_loop().await });
+
     loop {
         let (stream, _) = listener.accept().await?;
         let socket_for_task = socket.clone();
@@ -484,6 +486,19 @@ fn heatmap_level(count: i64) -> i64 {
 fn apply_settings(updates: &Value) -> Result<()> {
     let paths = Paths::new()?;
     let mut config = Config::load(&paths)?;
+    if let Some(student) = updates.get("student").and_then(Value::as_str) {
+        config.account.student = student.trim().to_string();
+    }
+    if let Some(course) = updates.get("course").and_then(Value::as_str)
+        && !course.trim().is_empty()
+    {
+        config.account.course = course.trim().to_string();
+    }
+    if let Some(filter) = updates.get("filter").and_then(Value::as_str)
+        && !filter.trim().is_empty()
+    {
+        config.account.filter = filter.trim().to_string();
+    }
     if let Some(period) = updates.get("heatmap_period").and_then(Value::as_str)
         && ["3m", "6m", "1y", "all"].contains(&period)
     {
@@ -506,6 +521,96 @@ fn apply_settings(updates: &Value) -> Result<()> {
     }
     config.save(&paths)?;
     Ok(())
+}
+
+async fn notification_loop() {
+    loop {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        if let Err(error) = notify_due_deadlines() {
+            tracing::warn!("deadline notification failed: {error:#}");
+        }
+    }
+}
+
+fn notify_due_deadlines() -> Result<()> {
+    let paths = Paths::new()?;
+    let config = Config::load(&paths)?;
+    if !config.notifications.enabled {
+        return Ok(());
+    }
+    let db = Database::open(&paths)?;
+    let rows = db.pending_notifications(24)?;
+    let mut groups: BTreeMap<String, Vec<tgen_core::db::DeadlineNotice>> = BTreeMap::new();
+    for row in rows {
+        groups.entry(row.due_at.clone()).or_default().push(row);
+    }
+
+    for (due_at, items) in groups {
+        let Ok(due) = chrono::DateTime::parse_from_rfc3339(&due_at) else {
+            continue;
+        };
+        let remaining = due.with_timezone(&chrono::Utc) - chrono::Utc::now();
+        let seconds = remaining.num_seconds();
+        let (level, urgency) = if seconds <= 30 * 60 {
+            ("0h", "critical")
+        } else if seconds <= 3 * 3600 {
+            ("3h", "normal")
+        } else if seconds <= 24 * 3600 {
+            ("24h", "low")
+        } else {
+            continue;
+        };
+        let needs = items.iter().any(|item| match level {
+            "0h" => !item.notified_0h,
+            "3h" => !item.notified_3h,
+            _ => !item.notified_24h,
+        });
+        if !needs {
+            continue;
+        }
+        let mut titles = Vec::new();
+        for item in &items {
+            if !titles.contains(&item.title) {
+                titles.push(item.title.clone());
+            }
+        }
+        let body = format!("{} • осталось {}", titles.join(" • "), human_left(seconds));
+        if send_notification("T-Generation: дедлайн", &body, urgency) {
+            for item in &items {
+                let _ = db.mark_deadline_notified(item.contest_id, &item.due_at, level);
+            }
+        }
+    }
+    Ok(())
+}
+
+fn human_left(seconds: i64) -> String {
+    if seconds <= 0 {
+        return "срок прошёл".to_string();
+    }
+    let days = seconds / 86400;
+    let hours = (seconds % 86400) / 3600;
+    let minutes = (seconds % 3600) / 60;
+    if days > 0 {
+        format!("{days} д {hours} ч")
+    } else if hours > 0 {
+        format!("{hours} ч {minutes} мин")
+    } else {
+        format!("{minutes} мин")
+    }
+}
+
+fn send_notification(title: &str, body: &str, urgency: &str) -> bool {
+    std::process::Command::new("notify-send")
+        .arg("-a")
+        .arg("T-Generation Tracker")
+        .arg("-u")
+        .arg(urgency)
+        .arg(title)
+        .arg(body)
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
 }
 
 #[cfg(unix)]
