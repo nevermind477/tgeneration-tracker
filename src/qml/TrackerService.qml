@@ -23,6 +23,8 @@ Item {
   property var stateData: ({})
   property var account: ({})
   property var personal: ({})
+  property var tasks: []
+  property var leaderboard: []
   property var streak: ({})
   property var activity: []
   property var heatmap: ({ weeks: [] })
@@ -119,6 +121,8 @@ Item {
     stateData = message
     account = message.account || ({})
     personal = message.personal || ({})
+    tasks = message.tasks || []
+    leaderboard = message.leaderboard || []
     streak = message.streak || ({})
     activity = message.activity || []
     heatmap = message.heatmap || ({ weeks: [] })

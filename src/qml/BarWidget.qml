@@ -11,6 +11,7 @@ BarWidget {
   moduleName: "community.tgeneration-tracker"
 
   readonly property bool opened: panelLoader.item ? panelLoader.item.opened === true : false
+  property alias buttonItem: button
 
   readonly property var nextDeadline: service.nextDeadline
   readonly property string computedTooltip: {
@@ -55,6 +56,7 @@ BarWidget {
 
 
   function open() {
+    if (expandedLoader.item && expandedLoader.item.close) expandedLoader.item.close()
     if (panelLoader.item && panelLoader.item.open) panelLoader.item.open()
   }
 
@@ -114,6 +116,8 @@ BarWidget {
     function activity(): void { root.openExpanded("activity") }
     function settings(): void { root.openExpanded("settings") }
     function deadlines(): void { root.openExpanded("deadlines") }
+    function tasks(): void { root.openExpanded("tasks") }
+    function leaderboard(): void { root.openExpanded("leaderboard") }
   }
 
   BarIconButton {

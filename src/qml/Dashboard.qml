@@ -5,19 +5,21 @@ import qs.Commons
 import qs.Commons as Commons
 import qs.Ui
 
-// Expanded v2 dashboard. Data comes from tgen-daemon, not from Python/HTTP.
-FloatingWindow {
+// Expanded v2 dashboard. Anchored to the bar widget button, not a side window.
+KeyboardPanel {
   id: win
   property var service: null
   property var hostWidget: null
   property string activeTab: "overview"
 
-  title: "T-Generation Tracker"
-  color: Color.background
-  implicitWidth: 980
-  implicitHeight: 660
-  minimumSize: Qt.size(620, 440)
-  visible: false
+  anchorItem: hostWidget ? hostWidget.buttonItem : null
+  bar: hostWidget ? hostWidget.bar : null
+  owner: hostWidget
+  open: false
+  padding: Style.spacing.popupPadding
+  contentWidth: fittedContentWidth(Style.space(980), Style.space(1200))
+  contentHeight: fittedContentHeight(Style.space(660), Style.space(760))
+  focusTarget: panelKeys
 
   readonly property color fg: Color.foreground
   readonly property color dimFg: Qt.rgba(fg.r, fg.g, fg.b, 0.62)
@@ -26,12 +28,22 @@ FloatingWindow {
 
   function showTab(tabName) {
     activeTab = tabName || "overview"
-    visible = false
-    visible = true
+    open = true
+    Qt.callLater(function() { if (panelKeys) panelKeys.forceActiveFocus() })
+  }
+
+  function close() {
+    open = false
   }
 
   function tabButton(label, id) {
     return { label: label, id: id }
+  }
+
+  Item {
+    id: panelKeys
+    anchors.fill: parent
+    Keys.onEscapePressed: win.close()
   }
 
   ColumnLayout {
@@ -87,6 +99,8 @@ FloatingWindow {
           { id: "activity", label: "Активность" },
           { id: "deadlines", label: "Дедлайны" },
           { id: "runs", label: "Посылки" },
+          { id: "tasks", label: "Задачи" },
+          { id: "leaderboard", label: "Лидеры" },
           { id: "settings", label: "Настройки" }
         ]
         Rectangle {
@@ -443,6 +457,134 @@ FloatingWindow {
           Text {
             visible: !win.service || win.service.recentRuns.length === 0
             text: "нет посылок — выполни `tgen sync`"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+          }
+        }
+
+        // Tasks
+        ColumnLayout {
+          visible: win.activeTab === "tasks"
+          Layout.fillWidth: true
+          spacing: Style.space(8)
+          Text {
+            text: "ЗАДАЧИ ПО КОНТЕСТАМ"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+          Repeater {
+            model: win.service ? win.service.tasks : []
+            ColumnLayout {
+              required property var modelData
+              Layout.fillWidth: true
+              spacing: Style.space(3)
+              Text {
+                text: modelData.contest_id + " • " + modelData.name
+                color: win.fg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.bodySmall
+                font.bold: true
+              }
+              Repeater {
+                model: modelData.problems
+                RowLayout {
+                  required property var modelData
+                  Layout.fillWidth: true
+                  Layout.preferredHeight: Style.space(24)
+                  Text {
+                    Layout.preferredWidth: Style.space(28)
+                    text: modelData.short
+                    color: modelData.solved ? win.accent : win.dimFg
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.bodySmall
+                    font.bold: modelData.solved
+                  }
+                  Text {
+                    Layout.fillWidth: true
+                    elide: Text.ElideRight
+                    text: modelData.long
+                    color: modelData.solved ? win.fg : win.dimFg
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.bodySmall
+                  }
+                  Text {
+                    text: modelData.solved ? ("решено " + modelData.score) : "—"
+                    color: modelData.solved ? win.accent : win.dimFg
+                    font.family: Style.font.family
+                    font.pixelSize: Style.font.caption
+                  }
+                }
+              }
+            }
+          }
+          Text {
+            visible: !win.service || win.service.tasks.length === 0
+            text: "нет данных — выполни `tgen sync`"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+          }
+        }
+
+        // Leaderboard
+        ColumnLayout {
+          visible: win.activeTab === "leaderboard"
+          Layout.fillWidth: true
+          spacing: Style.space(4)
+          Text {
+            text: "ТОП-15 В ПАРАЛЛЕЛИ"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+          Repeater {
+            model: win.service ? win.service.leaderboard : []
+            RowLayout {
+              required property var modelData
+              required property int index
+              Layout.fillWidth: true
+              Layout.preferredHeight: Style.space(28)
+              Text {
+                Layout.preferredWidth: Style.space(28)
+                text: (index + 1) + "."
+                color: win.dimFg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: modelData.name
+                color: win.fg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                Layout.preferredWidth: Style.space(60)
+                horizontalAlignment: Text.AlignRight
+                text: modelData.place
+                color: win.dimFg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+              }
+              Text {
+                Layout.preferredWidth: Style.space(60)
+                horizontalAlignment: Text.AlignRight
+                text: modelData.score
+                color: win.accent
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+                font.bold: true
+              }
+            }
+          }
+          Text {
+            visible: !win.service || win.service.leaderboard.length === 0
+            text: "нет данных — выполни `tgen sync`"
             color: win.dimFg
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall

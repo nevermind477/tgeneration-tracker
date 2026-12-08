@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use tgen_core::auth::AuthState;
 use tgen_core::config::Config;
 use tgen_core::db::{DailyActivity, Database, DeadlineRow};
+use tgen_core::models::StandingsPayload;
 use tgen_core::paths::Paths;
 use tgen_core::stats;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -224,6 +225,8 @@ fn build_state() -> Result<Value> {
     let personal = standings
         .as_ref()
         .and_then(|payload| stats::student_summary(payload, &config.account.student));
+    let tasks = build_tasks(&standings, &config.account.student);
+    let leaderboard = build_leaderboard(&standings);
     let contest_totals: HashMap<i64, usize> = standings
         .as_ref()
         .map(|payload| {
@@ -288,6 +291,8 @@ fn build_state() -> Result<Value> {
             "keyring": auth.has_keyring_sid,
         },
         "personal": personal,
+        "tasks": tasks,
+        "leaderboard": leaderboard,
         "streak": streak,
         "activity": activity,
         "heatmap": heatmap,
@@ -299,6 +304,56 @@ fn build_state() -> Result<Value> {
         "sync": config.sync,
         "notifications": config.notifications,
     }))
+}
+
+fn build_tasks(standings: &Option<StandingsPayload>, student_name: &str) -> Value {
+    let Some(payload) = standings else {
+        return json!([]);
+    };
+    let student = payload.find_student(student_name);
+    let mut contests = Vec::new();
+    for (index, contest) in payload.contests.iter().enumerate() {
+        let per_contest = student.and_then(|value| value.per_contests.get(index));
+        let problems = contest
+            .problems
+            .iter()
+            .enumerate()
+            .map(|(problem_index, problem)| {
+                let score = per_contest
+                    .and_then(|value| value.tasks.get(problem_index))
+                    .copied()
+                    .unwrap_or(0);
+                json!({
+                    "short": problem.short,
+                    "long": problem.long,
+                    "score": score,
+                    "solved": score > 0,
+                })
+            })
+            .collect::<Vec<_>>();
+        contests.push(json!({
+            "contest_id": contest.contest_id,
+            "name": contest.name,
+            "problems": problems,
+        }));
+    }
+    json!(contests)
+}
+
+fn build_leaderboard(standings: &Option<StandingsPayload>) -> Value {
+    let Some(payload) = standings else {
+        return json!([]);
+    };
+    stats::top_students(payload, 15)
+        .into_iter()
+        .map(|student| {
+            json!({
+                "name": student.name,
+                "place": student.place,
+                "score": student.score,
+            })
+        })
+        .collect()
 }
 
 struct DeadlineGroup {
