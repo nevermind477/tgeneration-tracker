@@ -730,6 +730,45 @@ KeyboardPanel {
           }
 
           Text {
+            text: "Как часто daemon обновляет данные в фоне."
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+          }
+          RowLayout {
+            spacing: Style.space(6)
+            Repeater {
+              model: [5, 15, 30]
+              ActionButton {
+                required property var modelData
+                label: modelData + " мин"
+                active: win.service && Number(win.service.sync.refresh_interval_minutes || 15) === modelData
+                onClicked: win.service.updateSettings({ refresh_interval_minutes: modelData })
+              }
+            }
+            Item { Layout.fillWidth: true }
+          }
+
+          Text {
+            text: "Тихие часы: уведомления не отправляются, например 23:00-08:00. Пусто — выключено."
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+          }
+          TextField {
+            Layout.preferredWidth: 220
+            placeholderText: "23:00-08:00"
+            text: win.service && win.service.notifications.quiet_hours
+              ? win.service.notifications.quiet_hours : ""
+            onEditingFinished: if (win.service)
+              win.service.updateSettings({ quiet_hours: text })
+          }
+
+          Text {
             text: "Профиль: " + (win.service ? (win.service.studentName || "—") : "—")
               + " • " + (win.service ? win.service.course + "/" + win.service.filter : "—")
               + "\nauth: " + (win.service ? win.service.authMethod : "—")

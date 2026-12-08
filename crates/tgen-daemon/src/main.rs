@@ -3,7 +3,7 @@ use std::fs::OpenOptions;
 use std::process::ExitCode;
 
 use anyhow::{Context, Result};
-use chrono::{Datelike, Duration, Local, NaiveDate};
+use chrono::{Datelike, Duration, Local, NaiveDate, Timelike};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
 use tgen_core::auth::AuthState;
@@ -513,6 +513,14 @@ fn apply_settings(updates: &Value) -> Result<()> {
     {
         config.notifications.enabled = enabled;
     }
+    if let Some(value) = updates.get("quiet_hours").and_then(Value::as_str) {
+        let value = value.trim();
+        config.notifications.quiet_hours = if value.is_empty() {
+            None
+        } else {
+            Some(value.to_string())
+        };
+    }
     if let Some(minutes) = updates
         .get("refresh_interval_minutes")
         .and_then(Value::as_u64)
@@ -536,6 +544,9 @@ fn notify_due_deadlines() -> Result<()> {
     let paths = Paths::new()?;
     let config = Config::load(&paths)?;
     if !config.notifications.enabled {
+        return Ok(());
+    }
+    if in_quiet_hours(config.notifications.quiet_hours.as_deref()) {
         return Ok(());
     }
     let db = Database::open(&paths)?;
@@ -582,6 +593,31 @@ fn notify_due_deadlines() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn in_quiet_hours(value: Option<&str>) -> bool {
+    let Some(value) = value else {
+        return false;
+    };
+    let Some((start, end)) = value.split_once('-') else {
+        return false;
+    };
+    let parse = |text: &str| -> Option<u32> {
+        let (hour, minute) = text.trim().split_once(':')?;
+        let hour: u32 = hour.parse().ok()?;
+        let minute: u32 = minute.parse().ok()?;
+        (hour < 24 && minute < 60).then_some(hour * 60 + minute)
+    };
+    let (Some(start), Some(end)) = (parse(start), parse(end)) else {
+        return false;
+    };
+    let now = Local::now();
+    let current = now.hour() * 60 + now.minute();
+    if start <= end {
+        current >= start && current < end
+    } else {
+        current >= start || current < end
+    }
 }
 
 fn human_left(seconds: i64) -> String {

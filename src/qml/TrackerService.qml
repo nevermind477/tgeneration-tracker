@@ -33,6 +33,7 @@ Item {
   property int clockTick: 0
   property var settings: ({})
   property var notifications: ({})
+  property var sync: ({})
   property var deadlines: []
   property var recentRuns: []
 
@@ -129,6 +130,7 @@ Item {
     heatmaps = message.heatmaps || ({})
     settings = message.ui || ({})
     notifications = message.notifications || ({})
+    sync = message.sync || ({})
     heatmapPeriod = String(settings.heatmap_period || "6m")
     deadlines = message.deadlines || []
     recentRuns = message.recent_runs || []
