@@ -10,7 +10,7 @@ tgen [--json] [--course c2026] [--filter c2026] <command>
 |---|---|
 | `tgen doctor` | пути, config, auth, keyring, БД |
 | `tgen status [--student NAME]` | место/score/топ-5 из public standings |
-| `tgen deadlines [--days N]` | дедлайны с course page |
+| `tgen deadlines [--days N] [--ics]` | дедлайны с course page или ICS |
 | `tgen tasks [--contest ID]` | контесты и задачи |
 | `tgen auth status` | состояние auth без секретов |
 | `tgen auth login --contest ID` | login/password → SID+EJSID в keyring |
@@ -20,6 +20,7 @@ tgen [--json] [--course c2026] [--filter c2026] <command>
 | `tgen submissions [--contest ID]` | live-список посылок ejudge |
 | `tgen sync [--contest ID]` | сохранить посылки в SQLite (публичные данные — без auth) |
 | `tgen import-v1 [--db PATH]` | импортировать датированные задачи из v1 tracker.db |
+| `tgen weekly [--json]` | недельный отчёт из SQLite |
 | `tgen activity [--days N]` | heatmap-данные + streak из SQLite |
 | `tgen streak` | текущий/макс. streak |
 | `tgen show RUN_ID [--contest ID] [--source]` | детали посылки |

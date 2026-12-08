@@ -58,6 +58,9 @@ enum Command {
         /// How many days ahead to show.
         #[arg(long, default_value_t = 14)]
         days: i64,
+        /// Print an ICS calendar instead of a table.
+        #[arg(long)]
+        ics: bool,
     },
 
     /// List contests and problems.
@@ -134,6 +137,9 @@ enum Command {
         #[command(subcommand)]
         command: DaemonCommand,
     },
+
+    /// Weekly report from local SQLite.
+    Weekly,
 
     /// Print the resolved config.
     Config,
@@ -228,7 +234,7 @@ async fn run() -> Result<()> {
         Command::Status { student } => {
             status(&paths, &config, &course, &filter, student, cli.json).await
         }
-        Command::Deadlines { days } => deadlines(&course, days, cli.json).await,
+        Command::Deadlines { days, ics } => deadlines(&course, days, ics, cli.json).await,
         Command::Tasks { contest } => tasks(&course, &filter, contest, cli.json).await,
         Command::Submissions { contest } => {
             submissions(&paths, &config, &course, &filter, contest, cli.json).await
@@ -264,6 +270,7 @@ async fn run() -> Result<()> {
         }
         Command::Auth { command } => auth_command(&paths, &config, command, cli.json).await,
         Command::Daemon { command } => daemon_command(&paths, command, cli.json).await,
+        Command::Weekly => weekly(&paths, &config, cli.json),
         Command::Config => print_config(&paths, &config, cli.json),
         Command::ImportV1 { db } => import_v1(&paths, &config, db, cli.json),
     }
@@ -415,7 +422,7 @@ async fn status(
     Ok(())
 }
 
-async fn deadlines(course: &str, days: i64, json_output: bool) -> Result<()> {
+async fn deadlines(course: &str, days: i64, ics: bool, json_output: bool) -> Result<()> {
     let client = AlgoCoursesClient::new()?;
     let deadlines = client
         .deadlines(course)
@@ -426,9 +433,18 @@ async fn deadlines(course: &str, days: i64, json_output: bool) -> Result<()> {
 
     let mut upcoming: Vec<_> = deadlines
         .into_iter()
-        .filter(|deadline| deadline.due_at.is_some_and(|due| due <= horizon))
+        .filter(|deadline| {
+            deadline
+                .due_at
+                .is_some_and(|due| due >= now && due <= horizon)
+        })
         .collect();
     upcoming.sort_by_key(|deadline| deadline.due_at);
+
+    if ics {
+        print_ics(&upcoming, course)?;
+        return Ok(());
+    }
 
     if json_output {
         print_json(&upcoming)?;
@@ -1164,6 +1180,103 @@ fn import_v1(
             path.display()
         );
         println!("run `tgen daemon ensure` or restart the daemon to refresh the heatmap");
+    }
+    Ok(())
+}
+
+fn print_ics(deadlines: &[tgen_core::algocourses::Deadline], course: &str) -> Result<()> {
+    println!("BEGIN:VCALENDAR");
+    println!("VERSION:2.0");
+    println!("PRODID:-//tgen//T-Generation Tracker//RU");
+    println!("CALSCALE:GREGORIAN");
+    let stamp = Utc::now().format("%Y%m%dT%H%M%SZ");
+    for deadline in deadlines {
+        let Some(due) = deadline.due_at else { continue };
+        let uid = format!(
+            "tgen-{course}-{}-{}@tgen",
+            deadline.contest_id,
+            due.timestamp()
+        );
+        let summary = ics_escape(&deadline.title);
+        let description = format!(
+            "{} • контест {}",
+            ics_escape(&deadline.due_raw),
+            deadline.contest_id
+        );
+        println!("BEGIN:VEVENT");
+        println!("UID:{uid}");
+        println!("DTSTAMP:{stamp}");
+        println!("DTSTART:{}", due.format("%Y%m%dT%H%M%SZ"));
+        println!("SUMMARY:{summary}");
+        println!("DESCRIPTION:{description}");
+        println!("END:VEVENT");
+    }
+    println!("END:VCALENDAR");
+    Ok(())
+}
+
+fn ics_escape(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace(';', "\\;")
+        .replace(',', "\\,")
+        .replace('\n', "\\n")
+}
+
+fn weekly(paths: &Paths, config: &Config, json_output: bool) -> Result<()> {
+    let profile = config.account.profile.as_str();
+    let db = Database::open(paths)?;
+    let account_id = db.ensure_account(profile, "ejudge", "local", None)?;
+    let today = Local::now().date_naive();
+    let activity = db.daily_activity(account_id, 7)?;
+    let streak = db.streak(account_id, today)?;
+    let deadlines = db.upcoming_deadlines(7)?;
+    let runs = db.recent_runs(account_id, 5)?;
+    let solved: i64 = activity.iter().map(|day| day.solved).sum();
+    let attempts: i64 = activity.iter().map(|day| day.attempts).sum();
+
+    if json_output {
+        print_json(&json!({
+            "ok": true,
+            "week": { "solved": solved, "attempts": attempts, "activity": activity },
+            "streak": streak,
+            "deadlines": deadlines,
+            "recent_runs": runs,
+        }))?;
+        return Ok(());
+    }
+
+    println!("# Недельный отчёт T-Generation");
+    println!();
+    println!("- решено: {solved}");
+    println!("- попыток: {attempts}");
+    println!("- активных дней: {}", streak.active_days);
+    println!("- streak: {} (max {})", streak.current, streak.max);
+    println!();
+    println!("## Дедлайны");
+    if deadlines.is_empty() {
+        println!("нет дедлайнов в ближайшие 7 дней");
+    } else {
+        for deadline in deadlines {
+            println!(
+                "- {} — {} ({})",
+                deadline.due_at.as_deref().unwrap_or(&deadline.due_raw),
+                deadline.title,
+                deadline.contest_id
+            );
+        }
+    }
+    println!();
+    println!("## Последние посылки");
+    if runs.is_empty() {
+        println!("нет данных — выполни `tgen sync`");
+    } else {
+        for run in runs {
+            println!(
+                "- run {} • contest {} • prob {} • {}",
+                run.run_id, run.contest_id, run.prob_id, run.verdict
+            );
+        }
     }
     Ok(())
 }

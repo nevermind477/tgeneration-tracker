@@ -71,6 +71,8 @@ export PATH="$HOME/.local/share/tgen/bin:$PATH"
 tgen doctor
 tgen status --course c2026 --filter c2026 --student 'Тимофей Вилков'
 tgen deadlines --course c2026 --days 30
+tgen deadlines --course c2026 --ics > deadlines.ics
+tgen weekly
 tgen tasks --contest 25010
 
 tgen auth login --contest 25010          # SID+EJSID в keyring

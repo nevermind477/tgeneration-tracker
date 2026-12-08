@@ -278,6 +278,11 @@ KeyboardPanel {
                   font.pixelSize: Style.font.caption
                   font.bold: true
                 }
+                MouseArea {
+                  anchors.fill: parent
+                  cursorShape: Qt.PointingHandCursor
+                  onClicked: Qt.openUrlExternally(win.service.algocoursesUrl(modelData.contest_ids))
+                }
               }
             }
             Text {
@@ -414,6 +419,11 @@ KeyboardPanel {
                 font.family: Style.font.family
                 font.pixelSize: Style.font.caption
                 font.bold: true
+              }
+              MouseArea {
+                anchors.fill: parent
+                cursorShape: Qt.PointingHandCursor
+                onClicked: Qt.openUrlExternally(win.service.algocoursesUrl(modelData.contest_ids))
               }
             }
           }

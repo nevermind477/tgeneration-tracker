@@ -143,6 +143,11 @@ Item {
     stateUpdated()
   }
 
+  function algocoursesUrl(contestIds) {
+    if (!contestIds || contestIds.length === 0) return ""
+    return "https://algocourses.ru/courses/" + course + "/standings/" + contestIds[0]
+  }
+
   function formatDeadline(value) {
     if (!value) return "—"
     var date = new Date(value)

@@ -221,6 +221,11 @@ Item {
               font.pixelSize: Style.font.caption
               font.bold: true
             }
+            MouseArea {
+              anchors.fill: parent
+              cursorShape: Qt.PointingHandCursor
+              onClicked: Qt.openUrlExternally(root.service.algocoursesUrl(modelData.contest_ids))
+            }
           }
         }
         Text {
