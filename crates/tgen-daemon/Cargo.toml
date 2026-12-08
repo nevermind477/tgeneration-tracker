@@ -8,6 +8,12 @@ repository.workspace = true
 authors.workspace = true
 description = "T-Generation Tracker background daemon"
 
+[package.metadata.wix]
+upgrade-guid = "D00B96EE-08A9-4EFB-962E-A9397043ADFD"
+path-guid = "787590F3-3E35-4A80-B406-D8E8B5DC0D38"
+license = false
+eula = false
+
 [[bin]]
 name = "tgen-daemon"
 path = "src/main.rs"

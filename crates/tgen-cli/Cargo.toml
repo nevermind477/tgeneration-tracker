@@ -8,6 +8,12 @@ repository.workspace = true
 authors.workspace = true
 description = "T-Generation Tracker CLI"
 
+[package.metadata.wix]
+upgrade-guid = "4603D4E1-F657-4FB8-B425-79D82C9C6EBA"
+path-guid = "246010B3-C35D-41F1-8E8D-099916F447D2"
+license = false
+eula = false
+
 [[bin]]
 name = "tgen"
 path = "src/main.rs"

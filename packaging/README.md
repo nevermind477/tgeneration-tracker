@@ -40,9 +40,30 @@ cargo install --locked --path crates/tgen-cli
 `install.sh` собирает `tgen`/`tgen-daemon` в
 `~/.local/share/tgen/bin` и копирует QML-плагин.
 
+## GitHub Releases (dist)
+
+Релиз создаётся тегом `v2.0.0-alpha.1` (или следующим SemVer).
+`dist` собирает архивы и installers:
+
+```bash
+# Linux/macOS
+curl -LsSf https://github.com/nevermind477/tgeneration-tracker/releases/latest/download/tgen-cli-installer.sh | sh
+
+# Windows
+irm https://github.com/nevermind477/tgeneration-tracker/releases/latest/download/tgen-cli-installer.ps1 | iex
+
+# Homebrew (формула в релизе)
+brew install ./tgen-cli.rb
+
+# npm
+npm install -g tgen-cli
+```
+
+`tgen-daemon` имеет отдельные `tgen-daemon-installer.sh/.ps1`.
+MSI для Windows — `tgen-cli-x86_64-pc-windows-msvc.msi`.
+
 ## TODO
 
-- `dist` / GitHub Releases (shell, PowerShell, Homebrew, MSI).
 - `.deb` / `.rpm` через `cargo-deb` / `cargo-generate-rpm`.
 - Scoop / WinGet.
-- SHA256 для prebuilt-бинарей.
+- Подписанные releases.

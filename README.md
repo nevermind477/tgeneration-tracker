@@ -64,7 +64,9 @@ cargo install --locked --path crates/tgen-cli
 export PATH="$HOME/.local/share/tgen/bin:$PATH"
 ```
 
-Arch: `yay -S tgen-git` · Nix: `nix run github:nevermind477/tgeneration-tracker#tgen` · остальные — в `packaging/README.md`.
+Arch: `yay -S tgen-git` · Nix: `nix run github:nevermind477/tgeneration-tracker#tgen`.
+macOS/Linux: `curl -LsSf .../tgen-cli-installer.sh | sh` · Windows: `irm .../tgen-cli-installer.ps1 | iex`.
+Остальные способы — в `packaging/README.md`.
 
 ## Быстрый старт
 
