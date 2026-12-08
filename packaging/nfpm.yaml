@@ -1,0 +1,18 @@
+name: tgen
+arch: ${TGEN_ARCH}
+platform: linux
+version: ${TGEN_VERSION}
+section: utils
+priority: optional
+maintainer: T-Generation Community <noreply@github.com>
+description: T-Generation Tracker CLI and daemon
+vendor: T-Generation Community
+homepage: https://github.com/nevermind477/tgeneration-tracker
+license: MIT
+contents:
+  - src: target/release/tgen
+    dst: /usr/bin/tgen
+  - src: target/release/tgen-daemon
+    dst: /usr/bin/tgen-daemon
+  - src: packaging/systemd/tgen-daemon.service
+    dst: /usr/lib/systemd/user/tgen-daemon.service

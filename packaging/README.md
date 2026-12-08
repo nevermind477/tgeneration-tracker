@@ -62,8 +62,31 @@ npm install -g tgen-cli
 `tgen-daemon` имеет отдельные `tgen-daemon-installer.sh/.ps1`.
 MSI для Windows — `tgen-cli-x86_64-pc-windows-msvc.msi`.
 
+## Debian / RPM
+
+Нужен `nfpm` (https://nfpm.goreleaser.com):
+
+```bash
+go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+./packaging/build-linux.sh
+```
+
+Скрипт создаёт `dist/tgen_<version>_<arch>.deb` и
+`dist/tgen-<version>.<arch>.rpm` с `tgen`, `tgen-daemon` и
+systemd user unit `tgen-daemon.service`.
+
+## systemd
+
+```bash
+systemctl --user enable --now tgen-daemon.service
+```
+
+## Scoop / WinGet
+
+Шаблоны в `packaging/scoop/tgen.json` и
+`packaging/winget/Nevermind477.Tgen.yaml`. После релиза подставь sha256.
+
 ## TODO
 
-- `.deb` / `.rpm` через `cargo-deb` / `cargo-generate-rpm`.
-- Scoop / WinGet.
 - Подписанные releases.
+- Публикация scoop-bucket / winget-pkgs.
