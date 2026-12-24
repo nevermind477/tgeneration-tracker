@@ -3,6 +3,7 @@ use std::path::Path;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+use crate::ejudge::EjudgeClient;
 use crate::error::{Error, Result};
 use crate::models::LoginResult;
 use crate::paths::{Paths, restrict_permissions};
@@ -417,6 +418,48 @@ pub fn validate_source(path: &Path) -> Result<u64> {
         ));
     }
     Ok(metadata.len())
+}
+
+/// Build an authenticated ejudge client for one contest.
+///
+/// Priority: env API key, env login/password, keyring API key, keyring SID,
+/// then the explicitly allowed insecure session file.
+pub async fn ejudge_client(paths: &Paths, profile: &str, contest_id: i64) -> Result<EjudgeClient> {
+    if let Ok(token) = std::env::var(ENV_API_KEY)
+        && !token.is_empty()
+    {
+        return EjudgeClient::with_bearer(contest_id, token);
+    }
+    if let (Ok(login), Ok(password)) = (std::env::var(ENV_LOGIN), std::env::var(ENV_PASSWORD)) {
+        let client = EjudgeClient::new(contest_id)?;
+        let result = client.login_json(&login, &password).await?;
+        return EjudgeClient::with_session(contest_id, result.sid, result.ejsid);
+    }
+    if let Some(token) = load_keyring_api_key(profile, contest_id)? {
+        return EjudgeClient::with_bearer(contest_id, token);
+    }
+    if let Some(session) = load_keyring_session(profile, Some(contest_id))? {
+        return EjudgeClient::with_session(contest_id, session.sid, session.ejsid);
+    }
+    if let Some(session) = load_session(paths)? {
+        return EjudgeClient::with_session(contest_id, session.sid, session.ejsid);
+    }
+    Err(Error::Auth("нет ejudge auth".to_string()))
+}
+
+/// Client for multi-contest sync: env login/password is preferred because API
+/// keys are often scoped to a single contest.
+pub async fn ejudge_client_for_sync(
+    paths: &Paths,
+    profile: &str,
+    contest_id: i64,
+) -> Result<EjudgeClient> {
+    if let (Ok(login), Ok(password)) = (std::env::var(ENV_LOGIN), std::env::var(ENV_PASSWORD)) {
+        let client = EjudgeClient::new(contest_id)?;
+        let result = client.login_json(&login, &password).await?;
+        return EjudgeClient::with_session(contest_id, result.sid, result.ejsid);
+    }
+    ejudge_client(paths, profile, contest_id).await
 }
 
 #[cfg(test)]

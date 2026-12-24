@@ -8,6 +8,7 @@
 - [Авторизация](auth.md)
 - [CLI](cli.md)
 - [Omarchy UI v2](ui/omarchy-integration.md)
+- [Desktop GUI](ui/desktop-gui.md)
 - [Neovim](../integrations/nvim/README.md)
 - [Vim](../integrations/vim/README.md)
 - [Упаковка](../packaging/README.md)

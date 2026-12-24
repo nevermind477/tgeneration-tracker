@@ -37,7 +37,7 @@ Item {
     open: root._open
     padding: Style.spacing.popupPadding
     contentWidth: fittedContentWidth(Style.space(390))
-    contentHeight: fittedContentHeight(contentCol.implicitHeight, Style.space(640))
+    contentHeight: fittedContentHeight(Style.space(640), Style.space(640))
     focusTarget: panelKeys
 
     Item {
@@ -230,7 +230,7 @@ Item {
         }
         Text {
           visible: !root.service || root.service.deadlines.length === 0
-          text: "нет данных — выполни `tgen sync`"
+          text: "нет предстоящих дедлайнов"
           color: root.dimFg
           font.family: Style.font.family
           font.pixelSize: Style.font.bodySmall

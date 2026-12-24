@@ -11,14 +11,17 @@ KeyboardPanel {
   property var service: null
   property var hostWidget: null
   property string activeTab: "overview"
+  property bool expandedFullscreen: false
+  readonly property real baseWidth: fittedContentWidth(Style.space(980), Style.space(1200))
+  readonly property real baseHeight: fittedContentHeight(Style.space(660), Style.space(760))
 
   anchorItem: hostWidget ? hostWidget.buttonItem : null
   bar: hostWidget ? hostWidget.bar : null
   owner: hostWidget
   open: false
   padding: Style.spacing.popupPadding
-  contentWidth: fittedContentWidth(Style.space(980), Style.space(1200))
-  contentHeight: fittedContentHeight(Style.space(660), Style.space(760))
+  contentWidth: expandedFullscreen ? availableCardWidth : baseWidth
+  contentHeight: expandedFullscreen ? availableCardHeight : baseHeight
   focusTarget: panelKeys
 
   readonly property color fg: Color.foreground
@@ -34,6 +37,10 @@ KeyboardPanel {
 
   function close() {
     open = false
+  }
+
+  function toggleFullscreen() {
+    expandedFullscreen = !expandedFullscreen
   }
 
   function tabButton(label, id) {
@@ -88,6 +95,10 @@ KeyboardPanel {
         label: "Обновить"
         onClicked: win.service.refresh()
       }
+      ActionButton {
+        label: expandedFullscreen ? "Свернуть" : "На весь экран"
+        onClicked: win.toggleFullscreen()
+      }
     }
 
     RowLayout {
@@ -101,6 +112,7 @@ KeyboardPanel {
           { id: "runs", label: "Посылки" },
           { id: "tasks", label: "Задачи" },
           { id: "leaderboard", label: "Лидеры" },
+          { id: "account", label: "Аккаунт" },
           { id: "settings", label: "Настройки" }
         ]
         Rectangle {
@@ -164,7 +176,7 @@ KeyboardPanel {
             Kpi {
               Layout.fillWidth: true
               Layout.minimumWidth: 120
-              Layout.preferredHeight: Style.space(72)
+              Layout.preferredHeight: Style.space(78)
               label: "МЕСТО"
               value: win.service && win.service.personal.place
                 ? "#" + win.service.personal.place : "#—"
@@ -172,7 +184,7 @@ KeyboardPanel {
             Kpi {
               Layout.fillWidth: true
               Layout.minimumWidth: 120
-              Layout.preferredHeight: Style.space(72)
+              Layout.preferredHeight: Style.space(78)
               label: "БАЛЛЫ"
               value: win.service && win.service.personal.score !== undefined
                 ? String(win.service.personal.score) : "—"
@@ -180,19 +192,29 @@ KeyboardPanel {
             Kpi {
               Layout.fillWidth: true
               Layout.minimumWidth: 120
-              Layout.preferredHeight: Style.space(72)
+              Layout.preferredHeight: Style.space(78)
               label: "ВИНСТРИК"
               value: win.service && win.service.streak.current !== undefined
                 ? win.service.streak.current + " дн." : "0 дн."
+              subtext: win.service
+                ? "макс " + (win.service.streak.max || 0)
+                  + " • " + (win.service.streak.active_days || 0) + " дн."
+                : ""
               valueColor: win.accent
             }
             Kpi {
               Layout.fillWidth: true
               Layout.minimumWidth: 120
-              Layout.preferredHeight: Style.space(72)
+              Layout.preferredHeight: Style.space(78)
               label: "ЗАДАЧ"
-              value: win.service && win.service.streak.total_solved !== undefined
-                ? String(win.service.streak.total_solved) : "0"
+              value: win.service && win.service.personal.total_solved !== undefined
+                ? win.service.personal.total_solved + " / " + (win.service.personal.total_problems || 0)
+                : "0"
+              subtext: win.service
+                ? (win.service.personal.upsolving_solved
+                   ? "дорешка " + win.service.personal.upsolving_solved
+                   : "в туре " + (win.service.personal.in_contest_solved || 0))
+                : ""
             }
           }
 
@@ -287,7 +309,7 @@ KeyboardPanel {
             }
             Text {
               visible: !win.service || win.service.deadlines.length === 0
-              text: "нет данных — выполни `tgen sync`"
+              text: "нет предстоящих дедлайнов"
               color: win.dimFg
               font.family: Style.font.family
               font.pixelSize: Style.font.bodySmall
@@ -357,8 +379,8 @@ KeyboardPanel {
             Item { Layout.fillWidth: true }
             Text {
               text: win.service
-                ? ("active " + win.service.streak.active_days + " дн. • solved "
-                   + win.service.streak.total_solved)
+                ? ("active " + win.service.streak.active_days + " дн. • с датой "
+                   + (win.service.streak.tracked_solved || 0))
                 : ""
               color: win.fg
               font.family: Style.font.family
@@ -492,7 +514,10 @@ KeyboardPanel {
               Layout.fillWidth: true
               spacing: Style.space(3)
               Text {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
                 text: modelData.contest_id + " • " + modelData.name
+                  + " (" + (modelData.solved || 0) + "/" + (modelData.total || 0) + ")"
                 color: win.fg
                 font.family: Style.font.family
                 font.pixelSize: Style.font.bodySmall
@@ -521,7 +546,9 @@ KeyboardPanel {
                     font.pixelSize: Style.font.bodySmall
                   }
                   Text {
-                    text: modelData.solved ? ("решено " + modelData.score) : "—"
+                    text: modelData.in_contest
+                      ? ("решено " + modelData.score)
+                      : modelData.upsolved ? ("дорешено " + modelData.score) : "—"
                     color: modelData.solved ? win.accent : win.dimFg
                     font.family: Style.font.family
                     font.pixelSize: Style.font.caption
@@ -532,7 +559,7 @@ KeyboardPanel {
           }
           Text {
             visible: !win.service || win.service.tasks.length === 0
-            text: "нет данных — выполни `tgen sync`"
+            text: "задачи не загружены"
             color: win.dimFg
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
@@ -594,10 +621,106 @@ KeyboardPanel {
           }
           Text {
             visible: !win.service || win.service.leaderboard.length === 0
-            text: "нет данных — выполни `tgen sync`"
+            text: "нет данных таблицы"
             color: win.dimFg
             font.family: Style.font.family
             font.pixelSize: Style.font.bodySmall
+          }
+        }
+
+        // Account / ejudge login
+        ColumnLayout {
+          visible: win.activeTab === "account"
+          Layout.fillWidth: true
+          spacing: Style.space(10)
+
+          Text {
+            text: "АККАУНТ"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+          Text {
+            text: "Метод: " + (win.service ? win.service.authMethod : "anonymous")
+            color: win.fg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+          }
+          Text {
+            text: "Вход по логину/паролю или API key. Секреты сохраняются только в OS keyring. "
+              + "После входа daemon синхронизирует посылки и использует их точное время для стрика."
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
+          }
+          RowLayout {
+            spacing: Style.space(6)
+            TextField {
+              id: contestField
+              Layout.preferredWidth: 130
+              placeholderText: "contest id"
+              text: "25010"
+            }
+            TextField {
+              id: loginField
+              Layout.fillWidth: true
+              placeholderText: "логин ejudge"
+            }
+          }
+          TextField {
+            id: passwordField
+            Layout.fillWidth: true
+            placeholderText: "пароль ejudge"
+            echoMode: TextInput.Password
+          }
+          RowLayout {
+            spacing: Style.space(6)
+            ActionButton {
+              label: "Войти"
+              onClicked: {
+                win.service.login(contestField.text, loginField.text, passwordField.text)
+                passwordField.text = ""
+              }
+            }
+            ActionButton {
+              label: "Синхронизировать"
+              onClicked: win.service.syncRuns()
+            }
+            ActionButton {
+              label: "Выйти"
+              onClicked: win.service.logout()
+            }
+          }
+          Text {
+            text: "Или сохранить API key в OS keyring:"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+          }
+          TextField {
+            id: tokenField
+            Layout.fillWidth: true
+            placeholderText: "API key (AQAA…)"
+            echoMode: TextInput.Password
+          }
+          ActionButton {
+            label: "Сохранить API key"
+            onClicked: {
+              win.service.saveApiKey(contestField.text, tokenField.text)
+              tokenField.text = ""
+            }
+          }
+          Text {
+            visible: win.service && win.service.error !== ""
+            text: win.service ? win.service.error : ""
+            color: win.urgent
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
+            wrapMode: Text.Wrap
+            Layout.fillWidth: true
           }
         }
 

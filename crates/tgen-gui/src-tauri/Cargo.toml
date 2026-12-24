@@ -1,0 +1,26 @@
+[package]
+name = "tgen-gui"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "T-Generation Tracker desktop GUI"
+
+[lib]
+name = "tgen_gui_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tgen-core = { path = "../../tgen-core" }
+
+[package.metadata.dist]
+# The desktop app is bundled by Tauri, not cargo-dist.
+dist = false

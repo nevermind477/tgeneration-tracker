@@ -59,6 +59,30 @@ Item {
     send({ type: "refresh" })
   }
 
+  function reload() {
+    send({ type: "state" })
+  }
+
+  function login(contest, login, password) {
+    loading = true
+    send({ type: "auth_login", contest: Number(contest), login: login, password: password })
+  }
+
+  function saveApiKey(contest, token) {
+    loading = true
+    send({ type: "auth_api_key", contest: contest ? Number(contest) : null, token: token })
+  }
+
+  function logout() {
+    loading = true
+    send({ type: "auth_logout" })
+  }
+
+  function syncRuns() {
+    loading = true
+    send({ type: "sync" })
+  }
+
   function updateSettings(updates) {
     if (updates && updates.heatmap_period)
       heatmapPeriod = String(updates.heatmap_period)
@@ -137,7 +161,7 @@ Item {
     ready = true
     loading = false
     error = ""
-    var generated = String(message.generated_at || "")
+    var generated = String(message.data_updated_at || message.generated_at || "")
     if (generated !== "") {
       var date = new Date(generated)
       lastUpdated = isNaN(date.getTime()) ? "--:--" : Qt.formatTime(date, "HH:mm")
@@ -224,7 +248,7 @@ Item {
     interval: 60000
     repeat: true
     running: root.ready
-    onTriggered: root.refresh()
+    onTriggered: root.reload()
   }
 
   Timer {

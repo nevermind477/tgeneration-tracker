@@ -101,7 +101,7 @@ pub fn parse_due(raw: &str) -> Option<DateTime<Utc>> {
 fn contest_id_from_href(href: &str) -> Option<String> {
     let trimmed = href.trim_end_matches('/');
     let id = trimmed.rsplit('/').next()?;
-    (!id.is_empty() && id.chars().all(|ch| ch.is_ascii_alphanumeric())).then(|| id.to_string())
+    (!id.is_empty() && id.chars().all(|ch| ch.is_ascii_digit())).then(|| id.to_string())
 }
 
 fn first_text(element: ElementRef<'_>, selector: &Selector) -> Option<String> {
@@ -162,5 +162,17 @@ mod tests {
     fn parses_due_with_moscow_offset() {
         let due = parse_due("Дедлайн: 19.12.2026 16:00").expect("due");
         assert_eq!(due.to_rfc3339(), "2026-12-19T13:00:00+00:00");
+    }
+    #[test]
+    fn ignores_non_numeric_standings_links() {
+        let html = r#"
+            <div class="course course-badge">
+              <div class="lesson_date"> 1 января 2027 г.</div>
+              <div class="lesson_topic"> Зачёт</div>
+              <a href="/courses/c2026/standings/">Общая таблица</a>
+            </div>
+        "#;
+        let deadlines = parse_deadlines(html, "c2026").expect("parse");
+        assert!(deadlines.is_empty());
     }
 }

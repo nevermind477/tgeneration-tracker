@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
@@ -36,6 +36,15 @@ impl Database {
 
     pub fn connection(&self) -> &Connection {
         &self.conn
+    }
+
+    fn meta_get(&self, key: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| {
+                row.get::<_, String>(0)
+            })
+            .optional()?)
     }
 
     pub fn migrate(&self) -> Result<()> {
@@ -197,6 +206,37 @@ impl Database {
             "UPDATE meta SET value = '2' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 2",
             [],
         )?;
+        self.ensure_column(
+            "solved_tasks",
+            "source",
+            "TEXT NOT NULL DEFAULT 'standings'",
+        )?;
+        self.conn.execute(
+            r#"UPDATE solved_tasks SET source = 'v1'
+               WHERE is_baseline = 1 OR EXISTS (
+                   SELECT 1 FROM runs
+                   WHERE runs.account_id = solved_tasks.account_id
+                     AND runs.contest_id = solved_tasks.contest_id
+                     AND runs.prob_id = solved_tasks.prob_id
+                     AND runs.run_id < 0
+               )"#,
+            [],
+        )?;
+        self.conn.execute(
+            r#"UPDATE solved_tasks SET source = 'ejudge'
+               WHERE EXISTS (
+                   SELECT 1 FROM runs
+                   WHERE runs.account_id = solved_tasks.account_id
+                     AND runs.contest_id = solved_tasks.contest_id
+                     AND runs.prob_id = solved_tasks.prob_id
+                     AND runs.run_id > 0
+               )"#,
+            [],
+        )?;
+        self.conn.execute(
+            "UPDATE meta SET value = '3' WHERE key = 'schema_version' AND CAST(value AS INTEGER) < 3",
+            [],
+        )?;
         Ok(())
     }
 
@@ -295,6 +335,15 @@ impl Database {
     /// Returns the number of runs processed.
     pub fn upsert_runs(&self, account_id: i64, contest_id: i64, runs: &[RunInfo]) -> Result<usize> {
         let tx = self.conn.unchecked_transaction()?;
+        let has_accepted = runs.iter().any(|run| run.status == 0 || run.status == 8);
+        if has_accepted {
+            // Ejudge is authoritative for this contest. Drop guessed standings/v1
+            // dates so the same problem is not counted twice with synthetic ids.
+            tx.execute(
+                "DELETE FROM solved_tasks WHERE account_id = ?1 AND contest_id = ?2 AND source <> 'ejudge'",
+                params![account_id, contest_id],
+            )?;
+        }
         let fetched_at = Utc::now().to_rfc3339();
         for run in runs {
             let submitted = Utc.timestamp_opt(run.run_time, 0).single();
@@ -340,7 +389,7 @@ impl Database {
         tx.execute(
             r#"
             INSERT INTO solved_tasks (
-                account_id, contest_id, prob_id, first_ac_at, best_score, attempts, is_baseline
+                account_id, contest_id, prob_id, first_ac_at, best_score, attempts, is_baseline, source
             )
             SELECT
                 account_id,
@@ -349,7 +398,8 @@ impl Database {
                 MIN(CASE WHEN verdict IN ('OK', 'Accepted') THEN submitted_at END),
                 MAX(COALESCE(score, 0)),
                 COUNT(*),
-                0
+                0,
+                'ejudge'
             FROM runs
             WHERE account_id = ?1 AND contest_id = ?2
             GROUP BY account_id, contest_id, prob_id
@@ -357,7 +407,8 @@ impl Database {
                 first_ac_at = COALESCE(excluded.first_ac_at, solved_tasks.first_ac_at),
                 best_score = MAX(COALESCE(solved_tasks.best_score, 0), COALESCE(excluded.best_score, 0)),
                 attempts = excluded.attempts,
-                is_baseline = 0
+                is_baseline = 0,
+                source = 'ejudge'
             "#,
             params![account_id, contest_id],
         )?;
@@ -366,55 +417,96 @@ impl Database {
         Ok(runs.len())
     }
 
-    /// Daily accepted activity (unique task per day) for the heatmap.
+    /// Daily solved activity for the heatmap.
+    ///
+    /// Solved counts come from `solved_tasks.first_ac_at`, so both v1 history and
+    /// standings observations are included. Attempts and unsolved-day activity come
+    /// from ejudge runs when available.
     pub fn daily_activity(&self, account_id: i64, days: u32) -> Result<Vec<DailyActivity>> {
-        let since = (Local::now().date_naive()
-            - chrono::Duration::days(i64::from(days.saturating_sub(1))))
-        .to_string();
-        let mut statement = self.conn.prepare(
-            r#"
-            SELECT
-                COALESCE(submitted_date, substr(submitted_at, 1, 10)) AS day,
-                COUNT(DISTINCT CASE
-                    WHEN verdict IN ('OK', 'Accepted')
-                    THEN contest_id || ':' || prob_id END) AS solved,
-                COUNT(*) AS attempts,
-                COALESCE(SUM(CASE
-                    WHEN verdict IN ('OK', 'Accepted') THEN score ELSE 0 END), 0) AS score
-            FROM runs
-            WHERE account_id = ?1
-              AND COALESCE(submitted_date, substr(submitted_at, 1, 10)) >= ?2
-            GROUP BY day
-            ORDER BY day
-            "#,
-        )?;
-        let rows = statement.query_map(params![account_id, since], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, i64>(1)?,
-                row.get::<_, i64>(2)?,
-                row.get::<_, i64>(3)?,
-            ))
-        })?;
+        let since =
+            Local::now().date_naive() - chrono::Duration::days(i64::from(days.saturating_sub(1)));
+        let mut by_day: BTreeMap<NaiveDate, (i64, i64, i64, i64)> = BTreeMap::new();
 
-        let mut activity = Vec::new();
-        for row in rows {
-            let (day, solved, attempts, score) = row?;
-            if let Ok(date) = NaiveDate::parse_from_str(&day, "%Y-%m-%d") {
-                activity.push(DailyActivity {
-                    date,
-                    solved,
-                    attempts,
-                    score,
-                });
+        {
+            let mut statement = self.conn.prepare(
+                r#"
+                SELECT first_ac_at, COALESCE(best_score, 0)
+                FROM solved_tasks
+                WHERE account_id = ?1 AND first_ac_at IS NOT NULL
+                "#,
+            )?;
+            let rows = statement.query_map([account_id], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            })?;
+            for row in rows {
+                let (raw, score) = row?;
+                let date = DateTime::parse_from_rfc3339(&raw)
+                    .ok()
+                    .map(|value| value.with_timezone(&Local).date_naive())
+                    .or_else(|| NaiveDate::parse_from_str(&raw, "%Y-%m-%d").ok());
+                if let Some(date) = date
+                    && date >= since
+                {
+                    let entry = by_day.entry(date).or_default();
+                    entry.0 += 1;
+                    entry.2 += score;
+                }
             }
         }
-        Ok(activity)
+
+        {
+            let mut statement = self.conn.prepare(
+                r#"
+                SELECT
+                    COALESCE(submitted_date, substr(submitted_at, 1, 10)) AS day,
+                    COUNT(*) AS attempts,
+                    COALESCE(SUM(score), 0) AS score
+                FROM runs
+                WHERE account_id = ?1
+                  AND COALESCE(submitted_date, substr(submitted_at, 1, 10)) >= ?2
+                GROUP BY day
+                "#,
+            )?;
+            let since_str = since.to_string();
+            let rows = statement.query_map(params![account_id, since_str], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?;
+            for row in rows {
+                let (day, attempts, score) = row?;
+                if let Ok(date) = NaiveDate::parse_from_str(&day, "%Y-%m-%d") {
+                    let entry = by_day.entry(date).or_default();
+                    entry.1 += attempts;
+                    entry.3 += score;
+                }
+            }
+        }
+
+        Ok(by_day
+            .into_iter()
+            .map(
+                |(date, (solved, attempts, solved_score, run_score))| DailyActivity {
+                    date,
+                    solved,
+                    attempts: attempts.max(solved),
+                    score: if solved > 0 { solved_score } else { run_score },
+                },
+            )
+            .collect())
     }
 
     /// Current/max consecutive active days based on `solved_tasks.first_ac_at`.
     pub fn streak(&self, account_id: i64, today: NaiveDate) -> Result<StreakSummary> {
         let total_solved = self.conn.query_row(
+            "SELECT COUNT(*) FROM solved_tasks
+             WHERE account_id = ?1 AND (first_ac_at IS NOT NULL OR is_baseline = 1)",
+            [account_id],
+            |row| row.get::<_, i64>(0),
+        )?;
+        let tracked_solved = self.conn.query_row(
             "SELECT COUNT(*) FROM solved_tasks WHERE account_id = ?1 AND first_ac_at IS NOT NULL",
             [account_id],
             |row| row.get::<_, i64>(0),
@@ -475,6 +567,7 @@ impl Database {
             max,
             active_days: dates.len() as i64,
             total_solved,
+            tracked_solved,
             last_active: dates.last().copied(),
         })
     }
@@ -490,7 +583,9 @@ impl Database {
 
     pub fn solved_count_for_contest(&self, account_id: i64, contest_id: i64) -> Result<i64> {
         let count = self.conn.query_row(
-            "SELECT COUNT(*) FROM solved_tasks WHERE account_id = ?1 AND contest_id = ?2 AND first_ac_at IS NOT NULL",
+            "SELECT COUNT(*) FROM solved_tasks
+             WHERE account_id = ?1 AND contest_id = ?2
+               AND (first_ac_at IS NOT NULL OR is_baseline = 1)",
             params![account_id, contest_id],
             |row| row.get(0),
         )?;
@@ -587,6 +682,18 @@ impl Database {
         }
     }
 
+    pub fn standings_cache_fetched_at(&self, course: &str, filter: &str) -> Result<Option<String>> {
+        let cache_key = format!("{course}:{filter}");
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT fetched_at FROM standings_cache WHERE cache_key = ?1",
+                [cache_key],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?)
+    }
+
     pub fn save_deadlines(&self, course: &str, deadlines: &[Deadline]) -> Result<usize> {
         let tx = self.conn.unchecked_transaction()?;
         // SQLite UNIQUE treats NULLs as distinct, so delete stale rows with no
@@ -595,7 +702,14 @@ impl Database {
             "DELETE FROM deadlines WHERE course_id = ?1 AND due_at IS NULL",
             [course],
         )?;
+        let mut saved = 0usize;
         for deadline in deadlines {
+            let Ok(contest_id) = deadline.contest_id.parse::<i64>() else {
+                continue;
+            };
+            if contest_id <= 0 || deadline.title.trim().is_empty() {
+                continue;
+            }
             let due_at = deadline.due_at.map(|value| value.to_rfc3339());
             tx.execute(
                 r#"
@@ -609,15 +723,16 @@ impl Database {
                 "#,
                 params![
                     course,
-                    deadline.contest_id.parse::<i64>().unwrap_or(0),
+                    contest_id,
                     &deadline.title,
                     due_at,
                     &deadline.due_raw,
                 ],
             )?;
+            saved += 1;
         }
         tx.commit()?;
-        Ok(deadlines.len())
+        Ok(saved)
     }
 
     pub fn upcoming_deadlines(&self, days: u32) -> Result<Vec<DeadlineRow>> {
@@ -648,7 +763,7 @@ impl Database {
             r#"
             SELECT run_id, contest_id, prob_id, submitted_at, verdict, score
             FROM runs
-            WHERE account_id = ?1
+            WHERE account_id = ?1 AND run_id > 0
             ORDER BY submitted_at DESC
             LIMIT ?2
             "#,
@@ -667,77 +782,266 @@ impl Database {
             .map_err(Into::into)
     }
 
-    /// Import dated solved tasks from a v1 `tracker.db`.
+    /// Observe a fresh public standings payload and remember newly solved tasks.
     ///
-    /// v1 stored only `solved_date`, so we synthesize an accepted run at noon
-    /// local time. This preserves heatmap/streak history without inventing
-    /// timestamps at sub-day precision.
+    /// The first observation for an account is treated as a baseline: currently
+    /// solved tasks get no invented date. Later observations stamp newly solved
+    /// tasks with the observation time so streak/heatmap work even without
+    /// ejudge run access. Returns the number of newly dated solves.
+    pub fn observe_standings(
+        &self,
+        account_id: i64,
+        payload: &StandingsPayload,
+        student_name: &str,
+        now: DateTime<Local>,
+    ) -> Result<usize> {
+        let Some(student) = payload.find_student(student_name) else {
+            return Ok(0);
+        };
+        let history_key = format!("history_start:{account_id}");
+        let first_observation = self.meta_get(&history_key)?.is_none();
+        let today = now.date_naive().to_string();
+        let now_iso = now.to_rfc3339();
+        let tx = self.conn.unchecked_transaction()?;
+        if first_observation {
+            tx.execute(
+                "INSERT OR IGNORE INTO meta (key, value) VALUES (?1, ?2)",
+                params![history_key, today],
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO meta (key, value) VALUES ('history_start_date', ?1)",
+                params![today],
+            )?;
+        }
+
+        let mut newly_solved = 0usize;
+        for (contest_index, contest) in payload.contests.iter().enumerate() {
+            let Some(per_contest) = student.per_contests.get(contest_index) else {
+                continue;
+            };
+            for (problem_index, problem) in contest.problems.iter().enumerate() {
+                let task_score = per_contest.tasks.get(problem_index).copied().unwrap_or(0);
+                let upsolving_score = per_contest
+                    .upsolving
+                    .get(problem_index)
+                    .copied()
+                    .unwrap_or(0);
+                let score = task_score.max(upsolving_score);
+                if score <= 0 {
+                    continue;
+                }
+                let prob_id = standings_prob_id(contest.contest_id, &problem.short);
+                let existing = tx
+                    .query_row(
+                        "SELECT first_ac_at, best_score, is_baseline
+                         FROM solved_tasks
+                         WHERE account_id = ?1 AND contest_id = ?2 AND prob_id = ?3",
+                        params![account_id, contest.contest_id, prob_id],
+                        |row| {
+                            Ok((
+                                row.get::<_, Option<String>>(0)?,
+                                row.get::<_, Option<i64>>(1)?,
+                                row.get::<_, i64>(2)?,
+                            ))
+                        },
+                    )
+                    .optional()?;
+                match existing {
+                    None => {
+                        let (first_ac_at, is_baseline) = if first_observation {
+                            (None, 1)
+                        } else {
+                            newly_solved += 1;
+                            (Some(now_iso.as_str()), 0)
+                        };
+                        tx.execute(
+                            "INSERT INTO solved_tasks (
+                                account_id, contest_id, prob_id, first_ac_at, best_score,
+                                attempts, is_baseline, source
+                             ) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, 'standings')",
+                            params![
+                                account_id,
+                                contest.contest_id,
+                                prob_id,
+                                first_ac_at,
+                                score,
+                                is_baseline,
+                            ],
+                        )?;
+                    }
+                    Some((first_ac_at, best_score, is_baseline)) => {
+                        let mut tracked_first = first_ac_at;
+                        if !first_observation && tracked_first.is_none() && is_baseline == 0 {
+                            tracked_first = Some(now_iso.clone());
+                            newly_solved += 1;
+                        }
+                        let baseline = i64::from(tracked_first.is_none());
+                        let best = best_score.unwrap_or(0).max(score);
+                        tx.execute(
+                            "UPDATE solved_tasks
+                             SET first_ac_at = ?1, best_score = ?2,
+                                 attempts = MAX(attempts, 1), is_baseline = ?3
+                             WHERE account_id = ?4 AND contest_id = ?5 AND prob_id = ?6",
+                            params![
+                                tracked_first,
+                                best,
+                                baseline,
+                                account_id,
+                                contest.contest_id,
+                                prob_id,
+                            ],
+                        )?;
+                    }
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(newly_solved)
+    }
+
+    /// Import solved tasks from a v1 `tracker.db`.
+    ///
+    /// Dated tasks keep their real `solved_at` when present (or noon local as a
+    /// fallback) and get a synthetic accepted run. Undated baseline tasks are
+    /// imported into `solved_tasks` with `first_ac_at = NULL`, so totals match v1
+    /// without inventing activity days.
     pub fn import_v1_solved_tasks(&self, account_id: i64, v1_db: &Path) -> Result<usize> {
         let source =
             Connection::open_with_flags(v1_db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let mut statement = source.prepare(
-            "SELECT contest_id, task_id, task_short, task_name, score, solved_date \
-             FROM solved_tasks WHERE solved_date IS NOT NULL AND solved_date <> ''",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, i64>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)?,
-                row.get::<_, String>(5)?,
-            ))
-        })?;
+        let history_start: Option<String> = source
+            .query_row(
+                "SELECT value FROM meta WHERE key = 'history_start_date'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        let rows = {
+            let mut statement = source.prepare(
+                "SELECT contest_id, task_id, task_short, task_name, score,
+                        solved_date, solved_at, is_baseline
+                 FROM solved_tasks",
+            )?;
+            let mapped = statement.query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, i64>(4)?,
+                    row.get::<_, Option<String>>(5)?,
+                    row.get::<_, Option<String>>(6)?,
+                    row.get::<_, i64>(7)?,
+                ))
+            })?;
+            mapped.collect::<std::result::Result<Vec<_>, _>>()?
+        };
         let fetched_at = Utc::now().to_rfc3339();
         let tx = self.conn.unchecked_transaction()?;
         let mut imported = 0usize;
-        for row in rows {
-            let (contest_id, task_id, short, name, score, solved_date) = row?;
-            if solved_date.len() < 10 {
-                continue;
-            }
-            let date = &solved_date[..10];
-            let prob_id = stable_id(&format!("{contest_id}:{task_id}")) % 1_000_000_000;
+        let mut earliest_date: Option<String> = None;
+        for (contest_id, task_id, short, name, score, solved_date, solved_at, is_baseline) in rows {
+            let date = solved_date
+                .as_deref()
+                .filter(|value| value.len() >= 10)
+                .map(|value| value[..10].to_string());
+            let dated = is_baseline == 0 && date.is_some();
+            let submitted_at = if dated {
+                solved_at
+                    .clone()
+                    .filter(|value| !value.is_empty())
+                    .or_else(|| date.as_ref().map(|value| format!("{value}T12:00:00+03:00")))
+            } else {
+                None
+            };
+            let submitted_date = if dated {
+                date.clone().or_else(|| {
+                    submitted_at
+                        .as_deref()
+                        .and_then(|value| value.get(..10))
+                        .map(str::to_string)
+                })
+            } else {
+                None
+            };
+            let prob_id = standings_prob_id(contest_id, &short);
             let run_id = -(stable_id(&format!("v1:{contest_id}:{task_id}")) % 1_000_000_000) - 1;
-            let submitted_at = format!("{date}T12:00:00+03:00");
+            if let (Some(submitted_at), Some(submitted_date)) = (&submitted_at, &submitted_date) {
+                tx.execute(
+                    r#"
+                    INSERT INTO runs (
+                        account_id, contest_id, prob_id, run_id, submitted_at, submitted_date,
+                        status, verdict, score, fetched_at
+                    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 8, 'Accepted', ?7, ?8)
+                    ON CONFLICT(account_id, contest_id, run_id) DO UPDATE SET
+                        prob_id = excluded.prob_id,
+                        submitted_at = excluded.submitted_at,
+                        submitted_date = excluded.submitted_date,
+                        status = excluded.status,
+                        verdict = excluded.verdict,
+                        score = excluded.score,
+                        fetched_at = excluded.fetched_at
+                    "#,
+                    params![
+                        account_id,
+                        contest_id,
+                        prob_id,
+                        run_id,
+                        submitted_at,
+                        submitted_date,
+                        score,
+                        fetched_at,
+                    ],
+                )?;
+                if earliest_date
+                    .as_ref()
+                    .is_none_or(|current| submitted_date < current)
+                {
+                    earliest_date = Some(submitted_date.clone());
+                }
+            }
             tx.execute(
                 r#"
-                INSERT INTO runs (
-                    account_id, contest_id, prob_id, run_id, submitted_at, submitted_date,
-                    status, verdict, score, fetched_at
-                ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 8, 'Accepted', ?7, ?8)
-                ON CONFLICT(account_id, contest_id, run_id) DO NOTHING
+                INSERT INTO solved_tasks (
+                    account_id, contest_id, prob_id, first_ac_at, best_score, attempts, is_baseline, source
+                ) VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, 'v1')
+                ON CONFLICT(account_id, contest_id, prob_id) DO UPDATE SET
+                    first_ac_at = COALESCE(excluded.first_ac_at, solved_tasks.first_ac_at),
+                    best_score = MAX(COALESCE(solved_tasks.best_score, 0), COALESCE(excluded.best_score, 0)),
+                    attempts = MAX(solved_tasks.attempts, excluded.attempts),
+                    is_baseline = CASE
+                        WHEN excluded.first_ac_at IS NOT NULL OR solved_tasks.first_ac_at IS NOT NULL THEN 0
+                        ELSE 1
+                    END,
+                    source = CASE WHEN solved_tasks.source = 'ejudge' THEN 'ejudge' ELSE 'v1' END
                 "#,
                 params![
                     account_id,
                     contest_id,
                     prob_id,
-                    run_id,
-                    submitted_at,
-                    date,
+                    submitted_at.as_deref(),
                     score,
-                    fetched_at,
+                    if dated { 0 } else { 1 },
                 ],
-            )?;
-            tx.execute(
-                r#"
-                INSERT INTO solved_tasks (
-                    account_id, contest_id, prob_id, first_ac_at, best_score, attempts, is_baseline
-                ) VALUES (?1, ?2, ?3, ?4, ?5, 1, 0)
-                ON CONFLICT(account_id, contest_id, prob_id) DO UPDATE SET
-                    first_ac_at = COALESCE(solved_tasks.first_ac_at, excluded.first_ac_at),
-                    best_score = MAX(COALESCE(solved_tasks.best_score, 0), COALESCE(excluded.best_score, 0))
-                "#,
-                params![account_id, contest_id, prob_id, submitted_at, score],
             )?;
             let title = if name.is_empty() {
                 short
             } else {
                 format!("{short}. {name}")
             };
-            tracing::debug!(contest_id, title, date, "imported v1 solved task");
+            tracing::debug!(contest_id, title, dated, "imported v1 solved task");
             imported += 1;
+        }
+        if let Some(start) = history_start.or(earliest_date) {
+            tx.execute(
+                "INSERT INTO meta (key, value) VALUES (?1, ?2)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![format!("history_start:{account_id}"), start],
+            )?;
+            tx.execute(
+                "INSERT INTO meta (key, value) VALUES ('history_start_date', ?1)
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![start],
+            )?;
         }
         tx.commit()?;
         Ok(imported)
@@ -753,6 +1057,14 @@ fn stable_id(value: &str) -> i64 {
     (hash & 0x7fff_ffff_ffff_ffff) as i64
 }
 
+/// Stable synthetic problem id for standings/v1 tasks.
+///
+/// Kept identical to the historical v1 import key (`contest:task_id`, where
+/// v1 `task_id` was `contest:short`) so existing imported rows keep matching.
+fn standings_prob_id(contest_id: i64, short: &str) -> i64 {
+    stable_id(&format!("{contest_id}:{contest_id}:{short}")) % 1_000_000_000
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DailyActivity {
     pub date: NaiveDate,
@@ -766,7 +1078,10 @@ pub struct StreakSummary {
     pub current: i64,
     pub max: i64,
     pub active_days: i64,
+    /// All solved tasks known locally, including undated baseline tasks.
     pub total_solved: i64,
+    /// Solved tasks that have a trustworthy date/time and feed the heatmap.
+    pub tracked_solved: i64,
     pub last_active: Option<NaiveDate>,
 }
 
@@ -810,7 +1125,7 @@ mod tests {
         std::fs::create_dir_all(&dir).expect("dir");
         let path = dir.join("test.db");
         let db = Database::open_path(&path).expect("db");
-        assert_eq!(db.schema_version().expect("version"), "2");
+        assert_eq!(db.schema_version().expect("version"), "3");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -849,12 +1164,8 @@ mod tests {
             contest_id: "25010".to_string(),
             title: "Графы 1".to_string(),
             lesson_date: None,
-            due_raw: "19.12.2026 16:00".to_string(),
-            due_at: Some(
-                Utc.with_ymd_and_hms(2026, 12, 19, 13, 0, 0)
-                    .single()
-                    .expect("due"),
-            ),
+            due_raw: "скоро".to_string(),
+            due_at: Some(Utc::now() + chrono::Duration::days(30)),
         };
         db.save_deadlines("c2026", &[deadline]).expect("deadlines");
         let upcoming = db.upcoming_deadlines(365).expect("upcoming");
@@ -1009,6 +1320,146 @@ mod tests {
         assert_eq!(failed_day.solved, 0);
         assert_eq!(failed_day.attempts, 1);
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn observes_standings_baseline_and_new_solves() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = std::env::temp_dir().join(format!(
+            "tgen-db-observe-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = Database::open_path(&dir.join("test.db")).expect("db");
+        let account = db
+            .ensure_account("test", "ejudge", "local", None)
+            .expect("account");
+        let today = Local
+            .with_ymd_and_hms(2026, 12, 24, 12, 0, 0)
+            .single()
+            .expect("date");
+
+        let first: StandingsPayload = serde_json::from_str(
+            r#"{
+              "contests": [{"contest_id": 1, "name": "C1", "problems": [
+                {"short": "A", "long": "A"}, {"short": "B", "long": "B"}
+              ]}],
+              "standings": [{"name": "Иван", "place": "1", "score": 1,
+                "per_contests": [{"tasks": [1, 0], "upsolving": [1, 0], "score": 1}]}]
+            }"#,
+        )
+        .expect("payload");
+        assert_eq!(
+            db.observe_standings(account, &first, "Иван", today)
+                .expect("observe"),
+            0
+        );
+        let streak = db.streak(account, today.date_naive()).expect("streak");
+        assert_eq!(streak.total_solved, 1);
+        assert_eq!(streak.tracked_solved, 0);
+        assert!(db.daily_activity(account, 30).expect("activity").is_empty());
+
+        let second: StandingsPayload = serde_json::from_str(
+            r#"{
+              "contests": [{"contest_id": 1, "name": "C1", "problems": [
+                {"short": "A", "long": "A"}, {"short": "B", "long": "B"}
+              ]}],
+              "standings": [{"name": "Иван", "place": "1", "score": 2,
+                "per_contests": [{"tasks": [1, 0], "upsolving": [1, 2], "score": 2}]}]
+            }"#,
+        )
+        .expect("payload");
+        assert_eq!(
+            db.observe_standings(account, &second, "Иван", today)
+                .expect("observe"),
+            1
+        );
+        assert_eq!(
+            db.observe_standings(account, &second, "Иван", today)
+                .expect("observe again"),
+            0
+        );
+        let streak = db.streak(account, today.date_naive()).expect("streak");
+        assert_eq!(streak.total_solved, 2);
+        assert_eq!(streak.tracked_solved, 1);
+        assert_eq!(streak.active_days, 1);
+        assert_eq!(streak.current, 1);
+        let activity = db.daily_activity(account, 30).expect("activity");
+        assert_eq!(activity.len(), 1);
+        assert_eq!(activity[0].solved, 1);
+        assert_eq!(
+            activity[0].date,
+            NaiveDate::from_ymd_opt(2026, 12, 24).expect("date")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    #[test]
+    fn upsert_runs_replaces_standings_guesses() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = std::env::temp_dir().join(format!(
+            "tgen-db-dedup-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .expect("time")
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("dir");
+        let db = Database::open_path(&dir.join("test.db")).expect("db");
+        let account = db
+            .ensure_account("test", "ejudge", "local", None)
+            .expect("account");
+        let payload: StandingsPayload = serde_json::from_str(
+            r#"{
+              "contests": [{"contest_id": 1, "name": "C1", "problems": [
+                {"short": "A", "long": "A"}
+              ]}],
+              "standings": [{"name": "Иван", "place": "1", "score": 1,
+                "per_contests": [{"tasks": [1], "upsolving": [1], "score": 1}]}]
+            }"#,
+        )
+        .expect("payload");
+        let now = Local
+            .with_ymd_and_hms(2026, 12, 24, 12, 0, 0)
+            .single()
+            .expect("date");
+        assert_eq!(
+            db.observe_standings(account, &payload, "Иван", now)
+                .expect("observe"),
+            0
+        );
+        let run = RunInfo {
+            run_id: 42,
+            prob_id: 42,
+            run_time: Utc
+                .with_ymd_and_hms(2026, 12, 24, 11, 0, 0)
+                .single()
+                .expect("run")
+                .timestamp(),
+            status: 8,
+            failed_test: None,
+            passed_tests: Some(1),
+            score: Some(1),
+        };
+        db.upsert_runs(account, 1, &[run]).expect("runs");
+        let streak = db.streak(account, now.date_naive()).expect("streak");
+        assert_eq!(streak.total_solved, 1);
+        assert_eq!(streak.tracked_solved, 1);
+        let source: String = db
+            .connection()
+            .query_row(
+                "SELECT source FROM solved_tasks WHERE account_id = ?1 AND contest_id = 1",
+                [account],
+                |row| row.get(0),
+            )
+            .expect("source");
+        assert_eq!(source, "ejudge");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

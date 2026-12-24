@@ -27,3 +27,10 @@ Thumbs.db
 *.db
 *.db-shm
 *.db-wal
+
+# Desktop GUI dependencies
+crates/tgen-gui/ui/node_modules/
+crates/tgen-gui/ui/.vite/
+
+# Tauri generated ACL schemas
+crates/tgen-gui/src-tauri/gen/

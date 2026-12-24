@@ -99,7 +99,7 @@ QML-виджет — тонкий клиент к `tgen-daemon` по NDJSON over
 - Таблицы: accounts, courses, contests, problems, runs, run_tests,
   solved_tasks, snapshots, standings_cache, course_cache, deadlines,
   sync_state, meta.
-- История/heatmap — по ejudge `run_time`; baseline — только fallback.
+- История/heatmap — по ejudge `run_time`; без auth — дата первого наблюдения из публичной таблицы; baseline — без выдуманных дат.
 
 ## QML
 

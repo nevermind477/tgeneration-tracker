@@ -80,7 +80,7 @@ tgen tasks --contest 25010
 
 tgen auth login --contest 25010          # SID+EJSID в keyring
 tgen sync --contest 25010                # посылки → SQLite
-tgen import-v1                           # история дат из v1 SQLite
+tgen import-v1                           # история дат и baseline из v1 SQLite
 tgen activity --days 30
 tgen streak
 
@@ -107,6 +107,21 @@ omarchy-shell shell rescanPlugins
 
 В баре — shield/T, tooltip с местом/баллами/streak/дедлайном.
 ЛКМ — popover, ПКМ — expanded, средняя кнопка — refresh.
+Вкладка «Аккаунт» — вход в ejudge через daemon; после входа `tgen sync`
+подтягивает реальные даты посылок для стрика и календаря.
+
+## Desktop GUI
+
+Tauri 2 + Svelte 5, тот же `tgen`/core, тема Omarchy:
+
+```bash
+./scripts/build-gui.sh
+./target/debug/tgen-gui
+```
+
+Подробнее — [docs/ui/desktop-gui.md](docs/ui/desktop-gui.md).
+Во вкладке «Аккаунт» можно войти через логин/пароль или API key; сессия
+сохраняется в OS keyring.
 
 ## Редакторы
 

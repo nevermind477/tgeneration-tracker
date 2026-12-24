@@ -144,7 +144,7 @@ enum Command {
     /// Print the resolved config.
     Config,
 
-    /// Import dated solved tasks from the v1 SQLite database.
+    /// Import solved tasks (dated + baseline) from the v1 SQLite database.
     ImportV1 {
         /// Path to v1 tracker.db.
         #[arg(long)]
@@ -235,7 +235,7 @@ async fn run() -> Result<()> {
             status(&paths, &config, &course, &filter, student, cli.json).await
         }
         Command::Deadlines { days, ics } => deadlines(&course, days, ics, cli.json).await,
-        Command::Tasks { contest } => tasks(&course, &filter, contest, cli.json).await,
+        Command::Tasks { contest } => tasks(&config, &course, &filter, contest, cli.json).await,
         Command::Submissions { contest } => {
             submissions(&paths, &config, &course, &filter, contest, cli.json).await
         }
@@ -347,7 +347,22 @@ async fn status(
         .await
         .with_context(|| format!("fetch standings {course}/{filter}"))?;
 
+    let fetched_at = Utc::now().to_rfc3339();
     let student_name = student.unwrap_or_else(|| config.account.student.clone());
+    if let Ok(db) = Database::open(paths) {
+        let _ = db.save_standings_cache(course, filter, &payload);
+        let profile = config.account.profile.as_str();
+        let login = AuthState::from_env_and_session_for(paths, profile)
+            .login
+            .unwrap_or_else(|| "local".to_string());
+        if let Ok(account_id) = db.ensure_account(profile, "ejudge", &login, None)
+            && !config.account.student.trim().is_empty()
+        {
+            let _ =
+                db.observe_standings(account_id, &payload, &config.account.student, Local::now());
+        }
+    }
+
     let summary = if student_name.trim().is_empty() {
         None
     } else {
@@ -369,6 +384,7 @@ async fn status(
         "ok": true,
         "course": course,
         "filter": payload.selected_filter,
+        "fetched_at": fetched_at,
         "total_participants": payload.standings.len(),
         "contests": payload.contests.len(),
         "student": summary.clone(),
@@ -472,14 +488,19 @@ async fn deadlines(course: &str, days: i64, ics: bool, json_output: bool) -> Res
     Ok(())
 }
 
-async fn tasks(course: &str, filter: &str, contest: Option<i64>, json_output: bool) -> Result<()> {
+async fn tasks(
+    config: &Config,
+    course: &str,
+    filter: &str,
+    contest: Option<i64>,
+    json_output: bool,
+) -> Result<()> {
     let client = AlgoCoursesClient::new()?;
     let payload = client.standings(course, filter).await?;
-    let contests: Vec<_> = payload
-        .contests
-        .into_iter()
-        .filter(|item| contest.is_none_or(|id| item.contest_id == id))
-        .collect();
+    let mut contests = stats::contests_progress(&payload, &config.account.student);
+    if let Some(contest_id) = contest {
+        contests.retain(|item| item.contest_id == contest_id);
+    }
 
     if json_output {
         print_json(&contests)?;
@@ -488,14 +509,18 @@ async fn tasks(course: &str, filter: &str, contest: Option<i64>, json_output: bo
 
     for item in contests {
         println!(
-            "{} — {} ({} задач, task_number={})",
-            item.contest_id,
-            item.name,
-            item.problems.len(),
-            item.task_number
+            "{} — {} ({}/{} задач, task_number={})",
+            item.contest_id, item.name, item.solved, item.total, item.task_number
         );
         for problem in item.problems {
-            println!("  {}. {}", problem.short, problem.long);
+            let status = if problem.in_contest {
+                format!("решено {}", problem.score)
+            } else if problem.upsolved {
+                format!("дорешено {}", problem.score)
+            } else {
+                "—".to_string()
+            };
+            println!("  {}. {} [{}]", problem.short, problem.long, status);
         }
     }
     Ok(())
@@ -697,6 +722,9 @@ async fn sync(
     match client.standings(course, filter).await {
         Ok(payload) => {
             db.save_standings_cache(course, filter, &payload)?;
+            if !config.account.student.trim().is_empty() {
+                db.observe_standings(account_id, &payload, &config.account.student, Local::now())?;
+            }
             contest_ids = payload
                 .contests
                 .into_iter()
@@ -846,8 +874,8 @@ fn activity(paths: &Paths, config: &Config, days: u32, json_output: bool) -> Res
     }
 
     println!(
-        "streak: current={}, max={}, active_days={}, total_solved={}",
-        streak.current, streak.max, streak.active_days, streak.total_solved
+        "streak: current={}, max={}, active_days={}, tracked_solved={}, total_solved={}",
+        streak.current, streak.max, streak.active_days, streak.tracked_solved, streak.total_solved
     );
     if activity.is_empty() {
         println!("нет данных: выполни `tgen sync`");
@@ -879,10 +907,11 @@ fn streak(paths: &Paths, config: &Config, json_output: bool) -> Result<()> {
         print_json(&json!({ "ok": true, "account_id": account_id, "streak": streak }))?;
     } else {
         println!(
-            "current={}, max={}, active_days={}, total_solved={}, last_active={}",
+            "current={}, max={}, active_days={}, tracked_solved={}, total_solved={}, last_active={}",
             streak.current,
             streak.max,
             streak.active_days,
+            streak.tracked_solved,
             streak.total_solved,
             streak
                 .last_active
@@ -1020,7 +1049,10 @@ async fn auth_command(
             }
             let token = match token {
                 Some(token) => token,
-                None => rpassword::prompt_password("ejudge API key: ")?,
+                None => std::env::var(auth::ENV_API_KEY)
+                    .ok()
+                    .filter(|value| !value.is_empty())
+                    .map_or_else(|| rpassword::prompt_password("ejudge API key: "), Ok)?,
             };
             let token = token.trim();
             if token.is_empty() {
@@ -1176,10 +1208,10 @@ fn import_v1(
         }))?;
     } else {
         println!(
-            "imported {imported} dated solved tasks from {}",
+            "imported {imported} solved tasks (dated + baseline) from {}",
             path.display()
         );
-        println!("run `tgen daemon ensure` or restart the daemon to refresh the heatmap");
+        println!("run `tgen status` or restart the daemon to refresh the heatmap");
     }
     Ok(())
 }

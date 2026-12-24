@@ -19,6 +19,15 @@ Omarchy-плагин ставится отдельно:
 omarchy plugin add https://github.com/nevermind477/tgeneration-tracker.git --enable
 ```
 
+Desktop GUI:
+
+```bash
+cd packaging/aur/tgen-gui-git
+makepkg -si
+# или
+yay -S tgen-gui-git
+```
+
 ## Nix
 
 ```bash
@@ -42,7 +51,7 @@ cargo install --locked --path crates/tgen-cli
 
 ## GitHub Releases (dist)
 
-Релиз создаётся тегом `v2.0.0-alpha.1` (или следующим SemVer).
+Релиз создаётся тегом `v2.0.0-beta.1` (или следующим SemVer).
 `dist` собирает архивы и installers:
 
 ```bash
@@ -61,6 +70,19 @@ npm install -g tgen-cli
 
 `tgen-daemon` имеет отдельные `tgen-daemon-installer.sh/.ps1`.
 MSI для Windows — `tgen-cli-x86_64-pc-windows-msvc.msi`.
+
+## Desktop GUI (Tauri)
+
+```bash
+./scripts/build-gui.sh --release
+# или полноценные бандлы:
+cd crates/tgen-gui/src-tauri
+npx @tauri-apps/cli@2 build
+```
+
+GUI требует установленный `tgen` (PATH или `~/.local/share/tgen/bin/tgen`).
+Tauri создаёт `.deb`, `.rpm`, AppImage, MSI или `.app` в зависимости от хоста.
+Подробности — `docs/ui/desktop-gui.md`.
 
 ## Debian / RPM
 

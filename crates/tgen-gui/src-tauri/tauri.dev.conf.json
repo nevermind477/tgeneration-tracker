@@ -1,0 +1,10 @@
+{
+  "build": {
+    "beforeDevCommand": {
+      "script": "npm run dev",
+      "cwd": "../ui",
+      "wait": false
+    },
+    "devUrl": "http://localhost:1420"
+  }
+}

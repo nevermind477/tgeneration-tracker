@@ -24,6 +24,10 @@ BarWidget {
       ? service.personal.score + " б." : ""
     var streakDays = service.streak && service.streak.current !== undefined
       ? service.streak.current : 0
+    var streakMax = service.streak && service.streak.max !== undefined
+      ? service.streak.max : 0
+    var activeDays = service.streak && service.streak.active_days !== undefined
+      ? service.streak.active_days : 0
     var deadline = ""
     if (nextDeadline) {
       deadline = "\nДедлайн: " + service.formatDeadline(nextDeadline.due_at)
@@ -31,7 +35,8 @@ BarWidget {
     }
     var method = service.authenticated ? "" : "\nВход: " + service.authMethod
     return "T-Generation Tracker\nМесто: " + place + total + " • " + score
-      + "\nВинстрик: " + streakDays + " дн." + deadline + method
+      + "\nВинстрик: " + streakDays + " дн. • рекорд " + streakMax
+      + " • активных " + activeDays + deadline + method
   }
 
   implicitWidth: Style.bar.iconSlot
@@ -115,6 +120,13 @@ BarWidget {
     function expand(): void { root.openExpanded("overview") }
     function activity(): void { root.openExpanded("activity") }
     function settings(): void { root.openExpanded("settings") }
+    function account(): void { root.openExpanded("account") }
+    function fullscreen(): void {
+      if (expandedLoader.item) {
+        if (!expandedLoader.item.open) root.openExpanded("overview")
+        expandedLoader.item.toggleFullscreen()
+      }
+    }
     function deadlines(): void { root.openExpanded("deadlines") }
     function tasks(): void { root.openExpanded("tasks") }
     function leaderboard(): void { root.openExpanded("leaderboard") }

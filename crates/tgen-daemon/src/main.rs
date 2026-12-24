@@ -6,9 +6,11 @@ use anyhow::{Context, Result};
 use chrono::{Datelike, Duration, Local, NaiveDate, Timelike};
 use clap::{Parser, Subcommand};
 use serde_json::{Value, json};
-use tgen_core::auth::AuthState;
+use tgen_core::algocourses::AlgoCoursesClient;
+use tgen_core::auth::{self, AuthState, Session};
 use tgen_core::config::Config;
 use tgen_core::db::{DailyActivity, Database, DeadlineRow};
+use tgen_core::ejudge::EjudgeClient;
 use tgen_core::models::StandingsPayload;
 use tgen_core::paths::Paths;
 use tgen_core::stats;
@@ -106,6 +108,7 @@ async fn run_server() -> Result<()> {
     );
 
     tokio::spawn(async { notification_loop().await });
+    tokio::spawn(async { refresh_loop().await });
 
     loop {
         let (stream, _) = listener.accept().await?;
@@ -120,7 +123,10 @@ async fn run_server() -> Result<()> {
                 "app": "tgen",
                 "version": tgen_core::VERSION,
                 "pid": std::process::id(),
-                "capabilities": ["state", "refresh", "shutdown"],
+                "capabilities": [
+                    "state", "refresh", "sync", "auth_login", "auth_api_key", "auth_logout",
+                    "shutdown",
+                ],
             });
             if write_line(&mut writer, &hello).await.is_err() {
                 return;
@@ -137,18 +143,87 @@ async fn run_server() -> Result<()> {
                     .and_then(Value::as_str)
                     .unwrap_or_default();
                 match kind {
-                    "state" | "refresh" => {
+                    "state" => {
                         let _ = send_state(&mut writer).await;
                     }
-                    "settings" => {
-                        if let Some(updates) = command.get("updates")
-                            && let Err(error) = apply_settings(updates)
-                        {
+                    "refresh" => {
+                        if let Err(error) = refresh_public_data().await {
+                            tracing::warn!("manual refresh failed: {error:#}");
+                        }
+                        if let Err(error) = sync_ejudge_runs().await {
+                            tracing::warn!("manual ejudge sync failed: {error:#}");
+                        }
+                        let _ = send_state(&mut writer).await;
+                    }
+                    "sync" => {
+                        if let Err(error) = sync_ejudge_runs().await {
+                            tracing::warn!("ejudge sync failed: {error:#}");
                             let _ = write_line(
                                 &mut writer,
                                 &json!({"type": "error", "message": format!("{error:#}")}),
                             )
                             .await;
+                        }
+                        let _ = send_state(&mut writer).await;
+                    }
+                    "auth_login" => {
+                        let contest = command.get("contest").and_then(Value::as_i64).unwrap_or(0);
+                        let login = command.get("login").and_then(Value::as_str).unwrap_or("");
+                        let password = command
+                            .get("password")
+                            .and_then(Value::as_str)
+                            .unwrap_or("");
+                        if let Err(error) = authenticate_login(contest, login, password).await {
+                            let _ = write_line(
+                                &mut writer,
+                                &json!({"type": "error", "message": format!("{error:#}")}),
+                            )
+                            .await;
+                        } else if let Err(error) = sync_ejudge_runs().await {
+                            tracing::warn!("post-login sync failed: {error:#}");
+                        }
+                        let _ = send_state(&mut writer).await;
+                    }
+                    "auth_api_key" => {
+                        let contest = command.get("contest").and_then(Value::as_i64);
+                        let token = command.get("token").and_then(Value::as_str).unwrap_or("");
+                        if let Err(error) = authenticate_api_key(contest, token) {
+                            let _ = write_line(
+                                &mut writer,
+                                &json!({"type": "error", "message": format!("{error:#}")}),
+                            )
+                            .await;
+                        } else if let Err(error) = sync_ejudge_runs().await {
+                            tracing::warn!("post-api-key sync failed: {error:#}");
+                        }
+                        let _ = send_state(&mut writer).await;
+                    }
+                    "auth_logout" => {
+                        if let Err(error) = auth_logout() {
+                            let _ = write_line(
+                                &mut writer,
+                                &json!({"type": "error", "message": format!("{error:#}")}),
+                            )
+                            .await;
+                        }
+                        let _ = send_state(&mut writer).await;
+                    }
+                    "settings" => {
+                        let mut refresh_needed = false;
+                        if let Some(updates) = command.get("updates") {
+                            refresh_needed = updates.get("course").is_some()
+                                || updates.get("filter").is_some()
+                                || updates.get("student").is_some();
+                            if let Err(error) = apply_settings(updates) {
+                                let _ = write_line(
+                                    &mut writer,
+                                    &json!({"type": "error", "message": format!("{error:#}")}),
+                                )
+                                .await;
+                            }
+                        }
+                        if refresh_needed && let Err(error) = refresh_public_data().await {
+                            tracing::warn!("settings refresh failed: {error:#}");
                         }
                         let _ = send_state(&mut writer).await;
                     }
@@ -208,6 +283,169 @@ async fn client_request(_command: &str) -> Result<()> {
     anyhow::bail!("tgen-daemon UDS transport is Unix-only in Phase 2")
 }
 
+async fn authenticate_login(contest: i64, login: &str, password: &str) -> Result<()> {
+    if contest <= 0 {
+        anyhow::bail!("укажи contest id");
+    }
+    if login.trim().is_empty() || password.is_empty() {
+        anyhow::bail!("укажи логин и пароль ejudge");
+    }
+    let paths = Paths::new()?;
+    let config = Config::load(&paths)?;
+    if !auth::keyring_available() {
+        anyhow::bail!("keyring недоступен; используй `tgen auth login --contest {contest}`");
+    }
+    let client = EjudgeClient::new(contest)?;
+    let result = client.login_json(login.trim(), password).await?;
+    let session = Session::from_login(&result);
+    auth::store_keyring_session(&config.account.profile, &session)?;
+    tracing::info!(contest, login = %result.user_login, "ejudge login succeeded");
+    Ok(())
+}
+
+fn authenticate_api_key(contest: Option<i64>, token: &str) -> Result<()> {
+    if token.trim().is_empty() {
+        anyhow::bail!("пустой API key");
+    }
+    let paths = Paths::new()?;
+    let config = Config::load(&paths)?;
+    auth::store_keyring_api_key(&config.account.profile, contest, token.trim())?;
+    Ok(())
+}
+
+fn auth_logout() -> Result<()> {
+    let paths = Paths::new()?;
+    let config = Config::load(&paths)?;
+    auth::delete_keyring_session(&config.account.profile)?;
+    auth::delete_keyring_api_keys(&config.account.profile)?;
+    let _ = auth::clear_session(&paths)?;
+    Ok(())
+}
+
+async fn sync_ejudge_runs() -> Result<usize> {
+    let paths = Paths::new()?;
+    let config = Config::load(&paths)?;
+    let auth_state = AuthState::from_env_and_session_for(&paths, &config.account.profile);
+    if !auth_state.is_authenticated() {
+        return Ok(0);
+    }
+    let db = Database::open(&paths)?;
+    let login = auth_state
+        .login
+        .clone()
+        .unwrap_or_else(|| "local".to_string());
+    let account_id = db.ensure_account(&config.account.profile, "ejudge", &login, None)?;
+    let mut payload = db
+        .load_standings_cache(&config.account.course, &config.account.filter)?
+        .unwrap_or_default();
+    if payload.contests.is_empty() {
+        let client = AlgoCoursesClient::new()?;
+        payload = client
+            .standings(&config.account.course, &config.account.filter)
+            .await?;
+        db.save_standings_cache(&config.account.course, &config.account.filter, &payload)?;
+    }
+    let mut contest_ids: Vec<i64> = payload
+        .contests
+        .iter()
+        .map(|contest| contest.contest_id)
+        .collect();
+    contest_ids.sort_unstable();
+    tracing::debug!(contests = contest_ids.len(), "starting ejudge sync");
+
+    let mut total = 0usize;
+    for contest_id in contest_ids {
+        let client =
+            match auth::ejudge_client_for_sync(&paths, &config.account.profile, contest_id).await {
+                Ok(client) => client,
+                Err(error) => {
+                    tracing::warn!(contest_id, "ejudge auth failed: {error:#}");
+                    continue;
+                }
+            };
+        match client.list_runs(None).await {
+            Ok(runs) => {
+                tracing::debug!(contest_id, runs = runs.len(), "runs fetched");
+                let count = db.upsert_runs(account_id, contest_id, &runs)?;
+                tracing::debug!(contest_id, count, "runs upserted");
+                total += count;
+            }
+            Err(error) => {
+                tracing::warn!(contest_id, "list-runs failed: {error:#}");
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+    }
+    tracing::debug!(total, "ejudge sync finished");
+    Ok(total)
+}
+
+async fn refresh_loop() {
+    loop {
+        if let Err(error) = refresh_public_data().await {
+            tracing::warn!("background refresh failed: {error:#}");
+        }
+        if let Err(error) = sync_ejudge_runs().await {
+            tracing::warn!("ejudge sync failed: {error:#}");
+        }
+        let minutes = current_refresh_minutes();
+        tokio::time::sleep(std::time::Duration::from_secs(minutes * 60)).await;
+    }
+}
+
+fn current_refresh_minutes() -> u64 {
+    Paths::new()
+        .ok()
+        .and_then(|paths| Config::load(&paths).ok())
+        .map(|config| config.sync.refresh_interval_minutes.clamp(1, 1440))
+        .unwrap_or(15)
+}
+
+/// Fetch public standings/deadlines, update the cache and track newly solved
+/// tasks from standings (works anonymously without ejudge run access).
+async fn refresh_public_data() -> Result<()> {
+    let paths = Paths::new()?;
+    let config = Config::load(&paths)?;
+    let db = Database::open(&paths)?;
+    let auth = AuthState::from_env_and_session_for(&paths, &config.account.profile);
+    let login = auth.login.unwrap_or_else(|| "local".to_string());
+    let account_id = db.ensure_account(&config.account.profile, "ejudge", &login, None)?;
+    let client = AlgoCoursesClient::new()?;
+
+    let payload = client
+        .standings(&config.account.course, &config.account.filter)
+        .await
+        .with_context(|| {
+            format!(
+                "fetch standings {}/{}",
+                config.account.course, config.account.filter
+            )
+        })?;
+    db.save_standings_cache(&config.account.course, &config.account.filter, &payload)?;
+    if !config.account.student.trim().is_empty() {
+        let newly =
+            db.observe_standings(account_id, &payload, &config.account.student, Local::now())?;
+        if newly > 0 {
+            tracing::info!(
+                newly,
+                contest = %config.account.course,
+                filter = %config.account.filter,
+                "tracked newly solved tasks"
+            );
+        }
+    }
+
+    match client.deadlines(&config.account.course).await {
+        Ok(deadlines) => {
+            db.save_deadlines(&config.account.course, &deadlines)?;
+        }
+        Err(error) => {
+            tracing::warn!("deadline refresh failed: {error:#}");
+        }
+    }
+    Ok(())
+}
+
 fn build_state() -> Result<Value> {
     let paths = Paths::new()?;
     let config = Config::load(&paths)?;
@@ -227,18 +465,25 @@ fn build_state() -> Result<Value> {
     let personal = standings
         .as_ref()
         .and_then(|payload| stats::student_summary(payload, &config.account.student));
-    let tasks = build_tasks(&standings, &config.account.student);
-    let leaderboard = build_leaderboard(&standings);
-    let contest_totals: HashMap<i64, usize> = standings
+    let progress = standings
         .as_ref()
-        .map(|payload| {
-            payload
-                .contests
-                .iter()
-                .map(|contest| (contest.contest_id, contest.problems.len()))
-                .collect()
-        })
+        .map(|payload| stats::contests_progress(payload, &config.account.student))
         .unwrap_or_default();
+    let leaderboard = build_leaderboard(&standings);
+    let contest_totals: HashMap<i64, usize> = progress
+        .iter()
+        .map(|contest| (contest.contest_id, contest.total))
+        .collect();
+    let contest_solved: HashMap<i64, usize> = progress
+        .iter()
+        .map(|contest| (contest.contest_id, contest.solved))
+        .collect();
+    let tasks = json!(progress);
+    let data_updated_at = db.as_ref().and_then(|db| {
+        db.standings_cache_fetched_at(&config.account.course, &config.account.filter)
+            .ok()
+            .flatten()
+    });
     let today = chrono::Local::now().date_naive();
     let streak = db
         .as_ref()
@@ -265,9 +510,9 @@ fn build_state() -> Result<Value> {
     let heatmap = build_heatmap(&activity_all, 182);
     let raw_deadlines = db
         .as_ref()
-        .and_then(|db| db.upcoming_deadlines(14).ok())
+        .and_then(|db| db.upcoming_deadlines(3650).ok())
         .unwrap_or_default();
-    let deadlines = group_deadlines(&raw_deadlines, account_id, db.as_ref(), &contest_totals);
+    let deadlines = group_deadlines(&raw_deadlines, &contest_solved, &contest_totals);
     let recent_limit = config.ui.recent_runs.clamp(1, 10);
     let recent_runs = db
         .as_ref()
@@ -282,6 +527,7 @@ fn build_state() -> Result<Value> {
         "type": "state",
         "v": 1,
         "generated_at": chrono::Utc::now().to_rfc3339(),
+        "data_updated_at": data_updated_at,
         "daemon": { "pid": std::process::id(), "version": tgen_core::VERSION },
         "account": {
             "profile": config.account.profile,
@@ -306,40 +552,6 @@ fn build_state() -> Result<Value> {
         "sync": config.sync,
         "notifications": config.notifications,
     }))
-}
-
-fn build_tasks(standings: &Option<StandingsPayload>, student_name: &str) -> Value {
-    let Some(payload) = standings else {
-        return json!([]);
-    };
-    let student = payload.find_student(student_name);
-    let mut contests = Vec::new();
-    for (index, contest) in payload.contests.iter().enumerate() {
-        let per_contest = student.and_then(|value| value.per_contests.get(index));
-        let problems = contest
-            .problems
-            .iter()
-            .enumerate()
-            .map(|(problem_index, problem)| {
-                let score = per_contest
-                    .and_then(|value| value.tasks.get(problem_index))
-                    .copied()
-                    .unwrap_or(0);
-                json!({
-                    "short": problem.short,
-                    "long": problem.long,
-                    "score": score,
-                    "solved": score > 0,
-                })
-            })
-            .collect::<Vec<_>>();
-        contests.push(json!({
-            "contest_id": contest.contest_id,
-            "name": contest.name,
-            "problems": problems,
-        }));
-    }
-    json!(contests)
 }
 
 fn build_leaderboard(standings: &Option<StandingsPayload>) -> Value {
@@ -369,20 +581,14 @@ struct DeadlineGroup {
 
 fn group_deadlines(
     rows: &[DeadlineRow],
-    account_id: Option<i64>,
-    db: Option<&Database>,
+    contest_solved: &HashMap<i64, usize>,
     contest_totals: &HashMap<i64, usize>,
 ) -> Vec<Value> {
     let mut groups: BTreeMap<String, DeadlineGroup> = BTreeMap::new();
     for row in rows {
         let total = contest_totals.get(&row.contest_id).copied().unwrap_or(0);
-        let solved = db
-            .and_then(|db| {
-                account_id
-                    .and_then(|account| db.solved_count_for_contest(account, row.contest_id).ok())
-            })
-            .unwrap_or(0);
-        if total > 0 && solved >= total as i64 {
+        let solved = contest_solved.get(&row.contest_id).copied().unwrap_or(0);
+        if total > 0 && solved >= total {
             continue;
         }
         let key = row
@@ -399,7 +605,7 @@ fn group_deadlines(
         });
         if !entry.contest_ids.contains(&row.contest_id) {
             entry.contest_ids.push(row.contest_id);
-            entry.solved += solved;
+            entry.solved += solved as i64;
             entry.total += total;
         }
         if !entry.titles.contains(&row.title) {

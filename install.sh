@@ -36,7 +36,6 @@ done
 
 command -v omarchy >/dev/null 2>&1 || { echo "omarchy CLI not found" >&2; exit 1; }
 
-omarchy plugin validate "${REPO_DIR}"
 "${REPO_DIR}/scripts/bootstrap.sh"
 
 if [[ ! -d "${REPO_DIR}/.git" ]]; then

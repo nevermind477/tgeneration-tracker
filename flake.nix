@@ -11,7 +11,7 @@
         let
           tgen = pkgs.rustPlatform.buildRustPackage {
             pname = "tgen";
-            version = "2.0.0-alpha.1";
+            version = "2.0.0-beta.1";
             src = ../..;
             cargoLock.lockFile = ../../Cargo.lock;
             cargoBuildFlags = [ "-p" "tgen-cli" "-p" "tgen-daemon" ];

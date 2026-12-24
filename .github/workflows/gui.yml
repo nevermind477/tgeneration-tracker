@@ -1,0 +1,62 @@
+name: gui
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  bundle:
+    name: Tauri bundle
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+          - os: windows-latest
+          - os: macos-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Linux dependencies
+        if: matrix.os == 'ubuntu-24.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf
+
+      - name: Build Svelte UI
+        working-directory: crates/tgen-gui/ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Build CLI, daemon and GUI
+        run: cargo build --locked --release -p tgen-cli -p tgen-daemon -p tgen-gui
+
+      - name: Prepare external binaries
+        shell: bash
+        run: |
+          TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+          EXT=""
+          if [[ "${OS:-}" == "Windows_NT" ]]; then EXT=".exe"; fi
+          cp "target/release/tgen${EXT}" "target/release/tgen-${TARGET}${EXT}"
+          cp "target/release/tgen-daemon${EXT}" "target/release/tgen-daemon-${TARGET}${EXT}"
+
+      - name: Bundle Tauri app
+        working-directory: crates/tgen-gui/src-tauri
+        run: npx --yes @tauri-apps/cli@2 build
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: tgen-gui-${{ matrix.os }}
+          path: |
+            target/release/bundle/**/*

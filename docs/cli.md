@@ -19,7 +19,7 @@ tgen [--json] [--course c2026] [--filter c2026] <command>
 | `tgen auth logout` | удалить сессии/ключи |
 | `tgen submissions [--contest ID]` | live-список посылок ejudge |
 | `tgen sync [--contest ID]` | сохранить посылки в SQLite (публичные данные — без auth) |
-| `tgen import-v1 [--db PATH]` | импортировать датированные задачи из v1 tracker.db |
+| `tgen import-v1 [--db PATH]` | импортировать решённые задачи (даты + baseline) из v1 tracker.db |
 | `tgen weekly [--json]` | недельный отчёт из SQLite |
 | `tgen activity [--days N]` | heatmap-данные + streak из SQLite |
 | `tgen streak` | текущий/макс. streak |

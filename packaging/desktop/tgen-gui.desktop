@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=T-Generation Tracker
+Comment=Алгоритмы, дедлайны и прогресс T-Generation
+Exec=tgen-gui
+Icon=tgen-gui
+Terminal=false
+Categories=Education;Utility;
+StartupWMClass=tgen-gui
+Keywords=tgen;algocourses;ejudge;education;
