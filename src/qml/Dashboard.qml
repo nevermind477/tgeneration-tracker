@@ -240,6 +240,7 @@ KeyboardPanel {
               cellSize: 14
               gap: 3
               showHover: true
+              onDaySelected: date => win.service.selectDay(date)
             }
           }
 
@@ -344,6 +345,7 @@ KeyboardPanel {
               cellSize: 14
               gap: 3
               showHover: true
+              onDaySelected: date => win.service.selectDay(date)
             }
           }
           RowLayout {
@@ -387,6 +389,85 @@ KeyboardPanel {
               font.pixelSize: Style.font.caption
               font.bold: true
             }
+          }
+        }
+
+        // Day details
+        ColumnLayout {
+          visible: win.activeTab === "activity" && win.service.selectedDay !== ""
+          Layout.fillWidth: true
+          spacing: Style.space(4)
+          RowLayout {
+            spacing: Style.space(6)
+            Text {
+              text: win.service.selectedDay + " • " + win.service.dayDetails.length + " задач"
+              color: win.dimFg
+              font.family: Style.font.family
+              font.pixelSize: Style.font.caption
+              font.bold: true
+            }
+            Item { Layout.fillWidth: true }
+            ActionButton {
+              label: "Все"
+              active: win.service.dayMode === "all"
+              onClicked: win.service.setDayMode("all")
+            }
+            ActionButton {
+              label: "Только в туре"
+              active: win.service.dayMode === "in_contest"
+              onClicked: win.service.setDayMode("in_contest")
+            }
+          }
+          Repeater {
+            model: win.service.dayDetails
+            RowLayout {
+              required property var modelData
+              Layout.fillWidth: true
+              Text {
+                Layout.preferredWidth: Style.space(170)
+                elide: Text.ElideRight
+                text: modelData.contest_name || "—"
+                color: win.dimFg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+              }
+              Text {
+                Layout.preferredWidth: Style.space(28)
+                text: modelData.short
+                color: modelData.in_contest || modelData.upsolved ? win.accent : win.fg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.bodySmall
+                font.bold: true
+              }
+              Text {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: modelData.long
+                color: win.fg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.bodySmall
+              }
+              Text {
+                text: modelData.in_contest ? "в туре" : (modelData.upsolved ? "дорешка" : "—")
+                color: win.dimFg
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+              }
+              Text {
+                text: modelData.score
+                color: win.accent
+                font.family: Style.font.family
+                font.pixelSize: Style.font.caption
+                font.bold: true
+              }
+            }
+          }
+          Text {
+            visible: win.service.dayDetails.length === 0
+            text: "в этот день нет задач"
+            color: win.dimFg
+            font.family: Style.font.family
+            font.pixelSize: Style.font.bodySmall
           }
         }
 

@@ -3,7 +3,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
-use chrono::{Local, Utc};
+use chrono::{Local, NaiveDate, Utc};
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 use serde_json::json;
@@ -82,6 +82,15 @@ enum Command {
         /// Only this contest id.
         #[arg(long)]
         contest: Option<i64>,
+    },
+
+    /// Show solved tasks for one local calendar day.
+    Day {
+        /// Date in local time (YYYY-MM-DD).
+        date: String,
+        /// Only tasks solved in contest (exclude upsolving).
+        #[arg(long)]
+        in_contest: bool,
     },
 
     /// Show daily activity from local SQLite.
@@ -241,6 +250,12 @@ async fn run() -> Result<()> {
         }
         Command::Sync { contest } => {
             sync(&paths, &config, &course, &filter, contest, cli.json).await
+        }
+        Command::Day { date, in_contest } => {
+            day(
+                &paths, &config, &course, &filter, date, in_contest, cli.json,
+            )
+            .await
         }
         Command::Activity { days } => activity(&paths, &config, days, cli.json),
         Command::Streak => streak(&paths, &config, cli.json),
@@ -583,7 +598,13 @@ async fn show(
     let result = client.run_status(run_id, source).await?;
 
     if json_output {
-        print_json(&result)?;
+        let report = if source {
+            let source_text = client.view_source(run_id).await.ok();
+            json!({ "status": result, "source": source_text })
+        } else {
+            result
+        };
+        print_json(&report)?;
         return Ok(());
     }
 
@@ -845,6 +866,85 @@ async fn sync(
         if !errors.is_empty() {
             eprintln!("{} contest(s) failed; see --json", errors.len());
         }
+    }
+    Ok(())
+}
+
+async fn day(
+    paths: &Paths,
+    config: &Config,
+    course: &str,
+    filter: &str,
+    date: String,
+    in_contest: bool,
+    json_output: bool,
+) -> Result<()> {
+    let date = NaiveDate::parse_from_str(&date, "%Y-%m-%d")
+        .with_context(|| format!("invalid date {date:?}; expected YYYY-MM-DD"))?;
+    let profile = config.account.profile.as_str();
+    let login = AuthState::from_env_and_session_for(paths, profile)
+        .login
+        .unwrap_or_else(|| "local".to_string());
+    let db = Database::open(paths)?;
+    let account_id = db.ensure_account(profile, "ejudge", &login, None)?;
+    let payload = match db.load_standings_cache(course, filter)? {
+        Some(payload) => payload,
+        None => AlgoCoursesClient::new()?.standings(course, filter).await?,
+    };
+    let tasks = db
+        .solved_on_day(account_id, date)?
+        .into_iter()
+        .map(|row| {
+            let label = stats::problem_label(
+                &payload,
+                &config.account.student,
+                row.contest_id,
+                row.prob_id,
+            );
+            json!({
+                "contest_id": row.contest_id,
+                "contest_name": label.contest_name,
+                "prob_id": row.prob_id,
+                "short": label.short,
+                "long": label.long,
+                "in_contest": label.in_contest,
+                "upsolved": label.upsolved,
+                "score": row.best_score,
+                "attempts": row.attempts,
+                "source": row.source,
+                "first_ac_at": row.first_ac_at,
+            })
+        })
+        .filter(|task| !in_contest || task["in_contest"].as_bool() == Some(true))
+        .collect::<Vec<_>>();
+
+    if json_output {
+        print_json(&json!({
+            "ok": true,
+            "date": date,
+            "in_contest": in_contest,
+            "tasks": tasks,
+        }))?;
+        return Ok(());
+    }
+
+    println!("{date}: {} задач", tasks.len());
+    for task in tasks {
+        let status = if task["in_contest"].as_bool() == Some(true) {
+            "в туре"
+        } else if task["upsolved"].as_bool() == Some(true) {
+            "дорешка"
+        } else {
+            "—"
+        };
+        println!(
+            "  {} • {}. {} • {} • {}",
+            task["contest_name"].as_str().unwrap_or("?"),
+            task["short"].as_str().unwrap_or("?"),
+            task["long"].as_str().unwrap_or(""),
+            status,
+            task["score"].as_i64().unwrap_or(0),
+        );
     }
     Ok(())
 }
@@ -1128,6 +1228,10 @@ async fn daemon_command(paths: &Paths, command: DaemonCommand, _json_output: boo
                     println!("daemon already running: {}", socket.display());
                     return Ok(());
                 }
+                if ensure_systemd(paths)? {
+                    println!("daemon enabled via systemd: {}", socket.display());
+                    return Ok(());
+                }
                 let exe = std::env::current_exe()?;
                 let sibling = exe.parent().map(|dir| dir.join("tgen-daemon"));
                 let daemon = sibling
@@ -1181,6 +1285,86 @@ async fn daemon_command(paths: &Paths, command: DaemonCommand, _json_output: boo
         let _ = (paths, command);
         bail!("daemon is Unix-only in the current build")
     }
+}
+
+#[cfg(target_os = "linux")]
+fn ensure_systemd(paths: &Paths) -> Result<bool> {
+    let socket = paths.socket_file();
+    let system_running = std::process::Command::new("systemctl")
+        .args(["--user", "is-system-running"])
+        .output();
+    if !matches!(system_running, Ok(output) if output.status.success()) {
+        return Ok(false);
+    }
+    let exe = std::env::current_exe()?;
+    let daemon = exe
+        .parent()
+        .map(|dir| dir.join("tgen-daemon"))
+        .filter(|path| path.exists())
+        .unwrap_or_else(|| std::path::PathBuf::from("tgen-daemon"));
+    let config_home = std::env::var("XDG_CONFIG_HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|_| {
+            std::env::var("HOME")
+                .map(std::path::PathBuf::from)
+                .expect("HOME must be set")
+                .join(".config")
+        });
+    let unit_dir = config_home.join("systemd/user");
+    std::fs::create_dir_all(&unit_dir)?;
+    let unit_path = unit_dir.join("tgen-daemon.service");
+    let unit = format!(
+        "[Unit]
+Description=T-Generation Tracker daemon
+Documentation=https://github.com/nevermind477/tgeneration-tracker
+
+[Service]
+Type=simple
+ExecStart={} run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+",
+        daemon.display()
+    );
+    let needs_write = std::fs::read_to_string(&unit_path)
+        .map(|existing| existing != unit)
+        .unwrap_or(true);
+    if needs_write {
+        std::fs::write(&unit_path, unit)?;
+        let _ = std::process::Command::new("systemctl")
+            .args(["--user", "daemon-reload"])
+            .status();
+    }
+    let enable = std::process::Command::new("systemctl")
+        .args(["--user", "enable", "--now", "tgen-daemon.service"])
+        .status()?;
+    if !enable.success() {
+        return Ok(false);
+    }
+    for _ in 0..20 {
+        if socket.exists() {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    let _ = std::process::Command::new("systemctl")
+        .args(["--user", "restart", "tgen-daemon.service"])
+        .status();
+    for _ in 0..20 {
+        if socket.exists() {
+            return Ok(true);
+        }
+        std::thread::sleep(Duration::from_millis(150));
+    }
+    Ok(false)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn ensure_systemd(_paths: &Paths) -> Result<bool> {
+    Ok(false)
 }
 
 fn import_v1(

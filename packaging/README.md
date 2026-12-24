@@ -51,7 +51,7 @@ cargo install --locked --path crates/tgen-cli
 
 ## GitHub Releases (dist)
 
-Релиз создаётся тегом `v2.0.0-beta.1` (или следующим SemVer).
+Релиз создаётся тегом `v2.0.0-beta.2` (или следующим SemVer).
 `dist` собирает архивы и installers:
 
 ```bash
@@ -102,6 +102,10 @@ systemd user unit `tgen-daemon.service`.
 ```bash
 systemctl --user enable --now tgen-daemon.service
 ```
+
+`tgen daemon ensure` сам создаёт `~/.config/systemd/user/tgen-daemon.service`
+и включает его при наличии systemd user session. На системах без systemd
+остаётся fallback через `setsid`.
 
 ## Scoop / WinGet
 

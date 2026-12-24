@@ -124,8 +124,8 @@ async fn run_server() -> Result<()> {
                 "version": tgen_core::VERSION,
                 "pid": std::process::id(),
                 "capabilities": [
-                    "state", "refresh", "sync", "auth_login", "auth_api_key", "auth_logout",
-                    "shutdown",
+                    "state", "refresh", "sync", "day_details", "auth_login", "auth_api_key",
+                    "auth_logout", "shutdown",
                 ],
             });
             if write_line(&mut writer, &hello).await.is_err() {
@@ -154,6 +154,25 @@ async fn run_server() -> Result<()> {
                             tracing::warn!("manual ejudge sync failed: {error:#}");
                         }
                         let _ = send_state(&mut writer).await;
+                    }
+                    "day_details" => {
+                        let date = command.get("date").and_then(Value::as_str).unwrap_or("");
+                        let in_contest = command
+                            .get("in_contest")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        match day_details(date, in_contest) {
+                            Ok(payload) => {
+                                let _ = write_line(&mut writer, &payload).await;
+                            }
+                            Err(error) => {
+                                let _ = write_line(
+                                    &mut writer,
+                                    &json!({"type": "error", "message": format!("{error:#}")}),
+                                )
+                                .await;
+                            }
+                        }
                     }
                     "sync" => {
                         if let Err(error) = sync_ejudge_runs().await {
@@ -360,6 +379,7 @@ async fn sync_ejudge_runs() -> Result<usize> {
                 Ok(client) => client,
                 Err(error) => {
                     tracing::warn!(contest_id, "ejudge auth failed: {error:#}");
+                    notify_sync_error(&paths, &config, account_id, &error.to_string())?;
                     continue;
                 }
             };
@@ -372,12 +392,26 @@ async fn sync_ejudge_runs() -> Result<usize> {
             }
             Err(error) => {
                 tracing::warn!(contest_id, "list-runs failed: {error:#}");
+                notify_sync_error(&paths, &config, account_id, &error.to_string())?;
             }
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
     tracing::debug!(total, "ejudge sync finished");
+    db.set_sync_error(account_id, "ejudge", None)?;
     Ok(total)
+}
+
+fn notify_sync_error(paths: &Paths, config: &Config, account_id: i64, error: &str) -> Result<()> {
+    if !config.notifications.enabled {
+        return Ok(());
+    }
+    let db = Database::open(paths)?;
+    if db.last_sync_error(account_id, "ejudge")?.as_deref() != Some(error) {
+        send_notification("Ошибка синхронизации", error, "normal");
+        db.set_sync_error(account_id, "ejudge", Some(error))?;
+    }
+    Ok(())
 }
 
 async fn refresh_loop() {
@@ -425,12 +459,40 @@ async fn refresh_public_data() -> Result<()> {
     if !config.account.student.trim().is_empty() {
         let newly =
             db.observe_standings(account_id, &payload, &config.account.student, Local::now())?;
-        if newly > 0 {
+        if !newly.is_empty() {
             tracing::info!(
-                newly,
+                newly = newly.len(),
                 contest = %config.account.course,
                 filter = %config.account.filter,
                 "tracked newly solved tasks"
+            );
+            if config.notifications.enabled {
+                let titles = if newly.len() <= 3 {
+                    newly.join(" • ")
+                } else {
+                    format!("{} (+ ещё {})", newly[..3].join(" • "), newly.len() - 3)
+                };
+                send_notification("Новая решённая задача!", &titles, "normal");
+            }
+        }
+        if let Some(summary) = stats::student_summary(&payload, &config.account.student)
+            && let Some((old_place, old_score)) = db.record_snapshot(
+                account_id,
+                &summary.place,
+                summary.score,
+                summary.total_solved,
+                &payload,
+            )?
+            && config.notifications.enabled
+            && (old_place != summary.place || old_score != summary.score)
+        {
+            send_notification(
+                "Обновление рейтинга",
+                &format!(
+                    "{}: место #{} ({} б.)",
+                    summary.name, summary.place, summary.score
+                ),
+                "normal",
             );
         }
     }
@@ -444,6 +506,52 @@ async fn refresh_public_data() -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn day_details(date: &str, in_contest: bool) -> Result<Value> {
+    let date = NaiveDate::parse_from_str(date, "%Y-%m-%d")
+        .with_context(|| format!("invalid date {date:?}; expected YYYY-MM-DD"))?;
+    let paths = Paths::new()?;
+    let config = Config::load(&paths)?;
+    let db = Database::open(&paths)?;
+    let auth = AuthState::from_env_and_session_for(&paths, &config.account.profile);
+    let login = auth.login.clone().unwrap_or_else(|| "local".to_string());
+    let account_id = db.ensure_account(&config.account.profile, "ejudge", &login, None)?;
+    let payload = db
+        .load_standings_cache(&config.account.course, &config.account.filter)?
+        .unwrap_or_default();
+    let tasks = db
+        .solved_on_day(account_id, date)?
+        .into_iter()
+        .map(|row| {
+            let label = stats::problem_label(
+                &payload,
+                &config.account.student,
+                row.contest_id,
+                row.prob_id,
+            );
+            json!({
+                "contest_id": row.contest_id,
+                "contest_name": label.contest_name,
+                "prob_id": row.prob_id,
+                "short": label.short,
+                "long": label.long,
+                "in_contest": label.in_contest,
+                "upsolved": label.upsolved,
+                "score": row.best_score,
+                "attempts": row.attempts,
+                "source": row.source,
+                "first_ac_at": row.first_ac_at,
+            })
+        })
+        .filter(|task| !in_contest || task["in_contest"].as_bool() == Some(true))
+        .collect::<Vec<_>>();
+    Ok(json!({
+        "type": "day_details",
+        "date": date,
+        "in_contest": in_contest,
+        "tasks": tasks,
+    }))
 }
 
 fn build_state() -> Result<Value> {

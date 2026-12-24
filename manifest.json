@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "community.tgeneration-tracker",
   "name": "T-Generation Tracker",
-  "version": "2.0.0-beta.1",
+  "version": "2.0.0-beta.2",
   "author": "T-Generation Community",
   "license": "MIT",
   "description": "Rust-трекер рейтинга, задач, дедлайнов, винстрика и календаря активности Т-Поколение (AlgoCourses) в верхней панели Omarchy.",

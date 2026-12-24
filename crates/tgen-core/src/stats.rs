@@ -136,6 +136,81 @@ pub fn student_summary(payload: &StandingsPayload, student_name: &str) -> Option
     })
 }
 
+/// Stable synthetic problem id for standings/v1 tasks.
+///
+/// This is the same FNV-based key used by the v1 import and standings
+/// observations, so rows can be joined back to contest problems.
+pub fn standings_prob_id(contest_id: i64, short: &str) -> i64 {
+    let mut hash = 14_695_981_039_346_656_037u64;
+    for byte in format!("{contest_id}:{contest_id}:{short}").bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(1_099_511_628_211);
+    }
+    (hash & 0x7fff_ffff_ffff_ffff) as i64 % 1_000_000_000
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProblemLabel {
+    pub contest_name: String,
+    pub short: String,
+    pub long: String,
+    pub in_contest: bool,
+    pub upsolved: bool,
+}
+
+/// Map a stored synthetic prob_id back to the current contest problem.
+pub fn problem_label(
+    payload: &StandingsPayload,
+    student_name: &str,
+    contest_id: i64,
+    prob_id: i64,
+) -> ProblemLabel {
+    let Some(contest_index) = payload
+        .contests
+        .iter()
+        .position(|contest| contest.contest_id == contest_id)
+    else {
+        return ProblemLabel {
+            contest_name: String::new(),
+            short: prob_id.to_string(),
+            long: String::new(),
+            in_contest: false,
+            upsolved: false,
+        };
+    };
+    let contest = &payload.contests[contest_index];
+    let student = payload.find_student(student_name);
+    let per_contest = student.and_then(|value| value.per_contests.get(contest_index));
+    for (problem_index, problem) in contest.problems.iter().enumerate() {
+        if standings_prob_id(contest_id, &problem.short) != prob_id {
+            continue;
+        }
+        let task_score = per_contest
+            .and_then(|value| value.tasks.get(problem_index))
+            .copied()
+            .unwrap_or(0);
+        let upsolving_score = per_contest
+            .and_then(|value| value.upsolving.get(problem_index))
+            .copied()
+            .unwrap_or(0);
+        let in_contest = task_score > 0;
+        return ProblemLabel {
+            contest_name: contest.name.clone(),
+            short: problem.short.clone(),
+            long: problem.long.clone(),
+            in_contest,
+            upsolved: !in_contest && upsolving_score > 0,
+        };
+    }
+    ProblemLabel {
+        contest_name: contest.name.clone(),
+        short: prob_id.to_string(),
+        long: String::new(),
+        in_contest: false,
+        upsolved: false,
+    }
+}
+
 pub fn top_students(
     payload: &StandingsPayload,
     limit: usize,
@@ -209,5 +284,9 @@ mod tests {
         assert_eq!(progress[1].solved, 1);
         assert!(progress[0].problems[1].upsolved);
         assert!(!progress[0].problems[1].in_contest);
+        let first = problem_label(&payload, "Иван", 1, standings_prob_id(1, "A"));
+        assert!(first.in_contest);
+        let second = problem_label(&payload, "Иван", 1, standings_prob_id(1, "B"));
+        assert!(second.upsolved);
     }
 }

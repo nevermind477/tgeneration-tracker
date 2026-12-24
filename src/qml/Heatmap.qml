@@ -10,6 +10,7 @@ Item {
   property int gap: 2
   property bool showHover: false
   property string hoverText: ""
+  signal daySelected(string date)
 
   readonly property var visibleWeeks: maxWeeks > 0
     ? weeks.slice(Math.max(0, weeks.length - maxWeeks)) : weeks
@@ -96,8 +97,10 @@ Item {
               MouseArea {
                 anchors.fill: parent
                 hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
                 onEntered: root.hoverText = modelData.date + ": " + modelData.count + " solved"
                 onExited: root.hoverText = ""
+                onClicked: root.daySelected(modelData.date)
               }
             }
           }

@@ -36,6 +36,9 @@ Item {
   property var sync: ({})
   property var deadlines: []
   property var recentRuns: []
+  property string selectedDay: ""
+  property string dayMode: "all"
+  property var dayDetails: []
 
   readonly property bool authenticated: account.authenticated === true
   readonly property string heatmapPeriodLabel: heatmapPeriod === "3m" ? "3 МЕСЯЦА"
@@ -53,6 +56,17 @@ Item {
   readonly property var nextDeadline: deadlines.length > 0 ? deadlines[0] : null
 
   signal stateUpdated()
+
+  function selectDay(date) {
+    selectedDay = date
+    loading = true
+    send({ type: "day_details", date: date, in_contest: dayMode === "in_contest" })
+  }
+
+  function setDayMode(mode) {
+    dayMode = mode
+    if (selectedDay !== "") selectDay(selectedDay)
+  }
 
   function refresh() {
     loading = true
@@ -116,6 +130,12 @@ Item {
   function receive(data) {
     try {
       var message = JSON.parse(data)
+      if (message.type === "day_details") {
+        dayDetails = message.tasks || []
+        loading = false
+        error = ""
+        return
+      }
       if (message.type === "hello") {
         daemonConnected = true
         send({ type: "state" })

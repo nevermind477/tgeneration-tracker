@@ -6,7 +6,7 @@
     "июл", "авг", "сен", "окт", "ноя", "дек",
   ];
 
-  let { activity = [], days = 182, cellSize = 14 } = $props();
+  let { activity = [], days = 182, cellSize = 14, onSelect = () => {} } = $props();
   const columns = $derived(buildHeatmap(activity, days));
   const labels = $derived(buildMonthLabels(columns));
   let viewport = $state(null);
@@ -49,6 +49,15 @@
             class:today={cell.today}
             style={`width:${cellSize}px;height:${cellSize}px`}
             title={`${cell.date}: решено ${cell.count}`}
+            role="button"
+            tabindex="0"
+            onclick={() => onSelect(cell.date)}
+            onkeydown={(event) => {
+              if (event.key === "Enter" || event.key === " ") {
+                event.preventDefault();
+                onSelect(cell.date);
+              }
+            }}
           ></div>
         {/each}
       </div>

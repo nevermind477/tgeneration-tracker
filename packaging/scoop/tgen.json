@@ -1,11 +1,11 @@
 {
-  "version": "2.0.0-beta.1",
+  "version": "2.0.0-beta.2",
   "description": "T-Generation Tracker CLI and daemon",
   "homepage": "https://github.com/nevermind477/tgeneration-tracker",
   "license": "MIT",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/nevermind477/tgeneration-tracker/releases/download/v2.0.0-beta.1/tgen-cli-x86_64-pc-windows-msvc.zip",
+      "url": "https://github.com/nevermind477/tgeneration-tracker/releases/download/v2.0.0-beta.2/tgen-cli-x86_64-pc-windows-msvc.zip",
       "hash": "REPLACE_WITH_SHA256"
     }
   },

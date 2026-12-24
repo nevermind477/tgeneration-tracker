@@ -14,6 +14,7 @@
     { id: "activity", label: "Активность" },
     { id: "deadlines", label: "Дедлайны" },
     { id: "tasks", label: "Задачи" },
+    { id: "submissions", label: "Посылки" },
     { id: "leaderboard", label: "Лидеры" },
     { id: "settings", label: "Настройки" },
     { id: "auth", label: "Аккаунт" },
@@ -28,6 +29,13 @@
   let authBusy = $state(false);
   let authMessage = $state("");
   let authForm = $state({ contest: "25010", login: "", password: "", token: "" });
+  let selectedDay = $state("");
+  let dayMode = $state("all");
+  let dayDetails = $state([]);
+  let runDetails = $state(null);
+  let submitBusy = $state(false);
+  let submitMessage = $state("");
+  let submitForm = $state({ contest: "25010", prob_id: "", lang: "1", file: "" });
 
   let form = $state({
     student: "",
@@ -52,6 +60,8 @@
   const groups = $derived(groupDeadlines(state?.deadlines ?? []));
   const top = $derived(status.top ?? []);
   const tasks = $derived(state?.tasks ?? []);
+  const submissions = $derived(state?.submissions ?? {});
+  const runs = $derived(submissions.runs ?? []);
   const recentActivity = $derived([...items].reverse().slice(0, 30));
 
   const course = $derived(account.course || status.course || "c2026");
@@ -101,6 +111,75 @@
     } finally {
       loading = false;
     }
+  }
+
+  function verdictLabel(status) {
+    const labels = {
+      0: "OK", 1: "CE", 2: "RTE", 3: "TL", 4: "PE", 5: "WA", 6: "CF",
+      7: "Partial", 8: "Accepted", 9: "Ignored", 10: "DQ", 11: "Pending",
+      12: "ML", 13: "Security", 14: "Style", 15: "Wall TL", 16: "Pending review",
+      17: "Rejected", 18: "Skipped", 19: "Sync", 23: "Summoned",
+      95: "Full rejudge", 96: "Running", 97: "Compiled", 98: "Compiling", 99: "Available",
+    };
+    return labels[status] || String(status ?? "—");
+  }
+
+  function formatRunTime(seconds) {
+    if (!seconds) return "—";
+    return new Date(seconds * 1000).toLocaleString("ru-RU", {
+      day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+    });
+  }
+
+  async function showRun(run) {
+    try {
+      runDetails = await invoke("show_run", {
+        contest: submissions.contest_id,
+        runId: run.run_id,
+        source: true,
+      });
+    } catch (cause) {
+      runDetails = { error: String(cause) };
+    }
+  }
+
+  async function submitSolution(yes) {
+    submitBusy = true;
+    submitMessage = yes ? "отправляю…" : "проверяю dry-run…";
+    try {
+      const response = await invoke("submit_solution", {
+        contest: Number(submitForm.contest),
+        probId: Number(submitForm.prob_id),
+        lang: Number(submitForm.lang),
+        file: submitForm.file,
+        yes,
+      });
+      submitMessage = response.output || "ok";
+      await load();
+    } catch (cause) {
+      submitMessage = String(cause);
+    } finally {
+      submitBusy = false;
+    }
+  }
+
+  async function selectDay(date) {
+    selectedDay = date;
+    try {
+      const response = await invoke("day_details", {
+        date,
+        inContest: dayMode === "in_contest",
+      });
+      dayDetails = response.tasks || [];
+    } catch (cause) {
+      dayDetails = [];
+      error = String(cause);
+    }
+  }
+
+  async function setDayMode(mode) {
+    dayMode = mode;
+    if (selectedDay) await selectDay(selectedDay);
   }
 
   function contestId() {
@@ -265,7 +344,7 @@
           <h2>Календарь активности</h2>
           <span class="muted">{streak.active_days ?? 0} активных дней • {streak.tracked_solved ?? streak.total_solved ?? 0} с датой</span>
         </div>
-        <Heatmap activity={items} days={heatmapDays} cellSize={14} />
+        <Heatmap activity={items} days={heatmapDays} cellSize={14} onSelect={selectDay} />
       </div>
 
       <div class="card">
@@ -298,8 +377,32 @@
           <h2>Активность</h2>
           <span class="muted">стрик {streak.current ?? 0} / максимум {streak.max ?? 0} • активных {streak.active_days ?? 0}</span>
         </div>
-        <Heatmap activity={items} days={heatmapDays} cellSize={14} />
+        <Heatmap activity={items} days={heatmapDays} cellSize={14} onSelect={selectDay} />
       </div>
+      {#if selectedDay}
+        <div class="card">
+          <div class="card-head">
+            <h2>{selectedDay} • {dayDetails.length} задач</h2>
+            <div class="actions">
+              <button class:active={dayMode === "all"} onclick={() => setDayMode("all")}>Все</button>
+              <button class:active={dayMode === "in_contest"} onclick={() => setDayMode("in_contest")}>Только в туре</button>
+            </div>
+          </div>
+          <div class="list">
+            {#each dayDetails as task}
+              <div class="row-item">
+                <div class="left">
+                  <div class="sub">{task.contest_name || "—"}</div>
+                  <div class="title">{task.short}. {task.long}</div>
+                </div>
+                <div class="right">{task.in_contest ? "в туре" : (task.upsolved ? "дорешка" : "—")} • {task.score}</div>
+              </div>
+            {:else}
+              <div class="muted">в этот день нет задач</div>
+            {/each}
+          </div>
+        </div>
+      {/if}
       <div class="card">
         <div class="list">
           {#each recentActivity as day}
@@ -354,6 +457,58 @@
             <div class="muted">задачи не загружены</div>
           {/each}
         </div>
+      </div>
+    </section>
+  {:else if tab === "submissions"}
+    <section class="tab">
+      <div class="card">
+        <div class="card-head">
+          <h2>Последние посылки {submissions.contest_id ? `• ${submissions.contest_id}` : ""}</h2>
+          <span class="muted">{runs.length}</span>
+        </div>
+        <div class="list">
+          {#each runs as run}
+            <div class="row-item click" role="button" tabindex="0" onclick={() => showRun(run)} onkeydown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); showRun(run); } }}>
+              <div class="left">
+                <div class="title">#{run.run_id} • prob {run.prob_id}</div>
+                <div class="sub">{formatRunTime(run.run_time)}</div>
+              </div>
+              <div class="right">{verdictLabel(run.status)} • {run.score ?? "—"}</div>
+            </div>
+          {:else}
+            <div class="muted">посылок нет — войди через «Аккаунт»</div>
+          {/each}
+        </div>
+      </div>
+
+      {#if runDetails}
+        <div class="card">
+          <h2>Детали посылки</h2>
+          {#if runDetails.error}
+            <div class="error">{runDetails.error}</div>
+          {:else}
+            <pre>{JSON.stringify(runDetails.status, null, 2)}</pre>
+            {#if runDetails.source}
+              <h2>Исходник</h2>
+              <pre>{runDetails.source}</pre>
+            {/if}
+          {/if}
+        </div>
+      {/if}
+
+      <div class="card settings">
+        <h2>Отправить решение</h2>
+        <div class="row">
+          <label>Contest<input bind:value={submitForm.contest} type="text" inputmode="numeric" /></label>
+          <label>prob_id<input bind:value={submitForm.prob_id} type="text" inputmode="numeric" placeholder="1" /></label>
+          <label>lang<input bind:value={submitForm.lang} type="text" inputmode="numeric" placeholder="1" /></label>
+        </div>
+        <label>Файл<input bind:value={submitForm.file} type="text" placeholder="/path/to/main.cpp" /></label>
+        <div class="actions">
+          <button onclick={() => submitSolution(false)} disabled={submitBusy}>Dry-run</button>
+          <button class="primary" onclick={() => submitSolution(true)} disabled={submitBusy}>Отправить</button>
+        </div>
+        <p class="muted">{submitMessage}</p>
       </div>
     </section>
   {:else if tab === "leaderboard"}

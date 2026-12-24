@@ -14,6 +14,8 @@ async fn get_state() -> Result<Value, String> {
         let activity = run_tgen(&["activity", "--json", "--days", "3650"])?;
         let deadlines = run_tgen(&["deadlines", "--json", "--days", "3650"])?;
         let tasks = run_tgen(&["tasks", "--json"])?;
+        let submissions =
+            run_tgen(&["submissions", "--json"]).unwrap_or_else(|_| json!({"runs": []}));
         let auth = run_tgen(&["auth", "status", "--json"]).unwrap_or_else(|_| json!({}));
         let doctor = run_tgen(&["doctor", "--json"]).unwrap_or_else(|_| json!({}));
         Ok(json!({
@@ -23,6 +25,7 @@ async fn get_state() -> Result<Value, String> {
             "activity": activity,
             "deadlines": deadlines,
             "tasks": tasks,
+            "submissions": submissions,
             "auth": auth,
         }))
     })
@@ -82,6 +85,67 @@ async fn auth_logout() -> Result<Value, String> {
     tauri::async_runtime::spawn_blocking(|| {
         run_tgen_text(&["auth", "logout"], &[])?;
         run_tgen(&["auth", "status", "--json"])
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn show_run(contest: i64, run_id: i64, source: bool) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let contest_text = contest.to_string();
+        let run_text = run_id.to_string();
+        let mut args = vec!["show", &run_text, "--contest", &contest_text, "--json"];
+        if source {
+            args.push("--source");
+        }
+        run_tgen(&args)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn submit_solution(
+    contest: i64,
+    prob_id: i64,
+    lang: i64,
+    file: String,
+    yes: bool,
+) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let contest_text = contest.to_string();
+        let prob_text = prob_id.to_string();
+        let lang_text = lang.to_string();
+        let mut args = vec![
+            "submit",
+            &file,
+            "--contest",
+            &contest_text,
+            "--prob-id",
+            &prob_text,
+            "--lang",
+            &lang_text,
+            "--json",
+        ];
+        if yes {
+            args.push("--yes");
+        }
+        let output = run_tgen_text(&args, &[])?;
+        Ok(json!({ "ok": true, "output": output }))
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+async fn day_details(date: String, in_contest: bool) -> Result<Value, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut args = vec!["day", "--json", "--date", &date];
+        if in_contest {
+            args.push("--in-contest");
+        }
+        run_tgen(&args)
     })
     .await
     .map_err(|error| error.to_string())?
@@ -289,6 +353,9 @@ pub fn run() {
             auth_login,
             auth_api_key,
             auth_logout,
+            day_details,
+            show_run,
+            submit_solution,
             sync_runs,
             save_settings,
             theme,

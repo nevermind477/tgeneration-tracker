@@ -6,6 +6,8 @@ same `tgen` CLI and core used by the Omarchy widget.
 ## Features
 
 - overview: place, score, streak, solved tasks, activity heatmap;
+- day details on click with contest/status and an in-contest-only mode;
+- submissions list with run status/source and solution submit form;
 - deadlines grouped by exact time, with countdown and algocourses links;
 - tasks and public leaderboard;
 - settings: student, course, filter, heatmap period, recent runs, refresh

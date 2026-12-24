@@ -10,6 +10,7 @@ use crate::algocourses::Deadline;
 use crate::error::{Error, Result};
 use crate::models::{RunInfo, StandingsPayload, status_label};
 use crate::paths::Paths;
+use crate::stats::standings_prob_id;
 
 /// SQLite storage for accounts, courses, runs, deadlines and sync state.
 ///
@@ -592,6 +593,62 @@ impl Database {
         Ok(count)
     }
 
+    pub fn last_sync_error(&self, account_id: i64, resource: &str) -> Result<Option<String>> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT last_error FROM sync_state WHERE account_id = ?1 AND resource = ?2",
+                params![account_id, resource],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten())
+    }
+
+    pub fn set_sync_error(
+        &self,
+        account_id: i64,
+        resource: &str,
+        error: Option<&str>,
+    ) -> Result<()> {
+        let now = Utc::now().to_rfc3339();
+        self.conn.execute(
+            r#"INSERT INTO sync_state (account_id, resource, last_sync_at, last_error)
+               VALUES (?1, ?2, ?3, ?4)
+               ON CONFLICT(account_id, resource) DO UPDATE SET
+                   last_sync_at = excluded.last_sync_at,
+                   last_error = excluded.last_error"#,
+            params![account_id, resource, now, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn record_snapshot(
+        &self,
+        account_id: i64,
+        place: &str,
+        score: i64,
+        solved: i64,
+        payload: &StandingsPayload,
+    ) -> Result<Option<(String, i64)>> {
+        let previous = self
+            .conn
+            .query_row(
+                "SELECT place, score FROM snapshots WHERE account_id = ?1 ORDER BY id DESC LIMIT 1",
+                [account_id],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+            )
+            .optional()?;
+        let now = Utc::now().to_rfc3339();
+        let payload_json = serde_json::to_string(payload)?;
+        self.conn.execute(
+            r#"INSERT INTO snapshots (account_id, captured_at, place, score, solved, payload_json)
+               VALUES (?1, ?2, ?3, ?4, ?5, ?6)"#,
+            params![account_id, now, place, score, solved, payload_json],
+        )?;
+        Ok(previous)
+    }
+
     /// Deadlines due within `horizon_hours`, with notification flags.
     pub fn pending_notifications(&self, horizon_hours: i64) -> Result<Vec<DeadlineNotice>> {
         let now = Utc::now().to_rfc3339();
@@ -758,6 +815,38 @@ impl Database {
             .map_err(Into::into)
     }
 
+    pub fn solved_on_day(&self, account_id: i64, day: NaiveDate) -> Result<Vec<SolvedOnDay>> {
+        let mut statement = self.conn.prepare(
+            r#"
+            SELECT contest_id, prob_id, first_ac_at, best_score, attempts, source
+            FROM solved_tasks
+            WHERE account_id = ?1 AND first_ac_at IS NOT NULL
+            "#,
+        )?;
+        let rows = statement.query_map([account_id], |row| {
+            Ok(SolvedOnDay {
+                contest_id: row.get(0)?,
+                prob_id: row.get(1)?,
+                first_ac_at: row.get(2)?,
+                best_score: row.get(3)?,
+                attempts: row.get(4)?,
+                source: row.get(5)?,
+            })
+        })?;
+        let mut result = Vec::new();
+        for row in rows {
+            let item = row?;
+            let date = DateTime::parse_from_rfc3339(&item.first_ac_at)
+                .ok()
+                .map(|value| value.with_timezone(&Local).date_naive())
+                .or_else(|| NaiveDate::parse_from_str(&item.first_ac_at, "%Y-%m-%d").ok());
+            if date == Some(day) {
+                result.push(item);
+            }
+        }
+        Ok(result)
+    }
+
     pub fn recent_runs(&self, account_id: i64, limit: u32) -> Result<Vec<RunRow>> {
         let mut statement = self.conn.prepare(
             r#"
@@ -794,9 +883,9 @@ impl Database {
         payload: &StandingsPayload,
         student_name: &str,
         now: DateTime<Local>,
-    ) -> Result<usize> {
+    ) -> Result<Vec<String>> {
         let Some(student) = payload.find_student(student_name) else {
-            return Ok(0);
+            return Ok(Vec::new());
         };
         let history_key = format!("history_start:{account_id}");
         let first_observation = self.meta_get(&history_key)?.is_none();
@@ -814,7 +903,7 @@ impl Database {
             )?;
         }
 
-        let mut newly_solved = 0usize;
+        let mut newly_solved = Vec::new();
         for (contest_index, contest) in payload.contests.iter().enumerate() {
             let Some(per_contest) = student.per_contests.get(contest_index) else {
                 continue;
@@ -851,7 +940,10 @@ impl Database {
                         let (first_ac_at, is_baseline) = if first_observation {
                             (None, 1)
                         } else {
-                            newly_solved += 1;
+                            newly_solved.push(format!(
+                                "{}: {}. {}",
+                                contest.name, problem.short, problem.long
+                            ));
                             (Some(now_iso.as_str()), 0)
                         };
                         tx.execute(
@@ -873,7 +965,10 @@ impl Database {
                         let mut tracked_first = first_ac_at;
                         if !first_observation && tracked_first.is_none() && is_baseline == 0 {
                             tracked_first = Some(now_iso.clone());
-                            newly_solved += 1;
+                            newly_solved.push(format!(
+                                "{}: {}. {}",
+                                contest.name, problem.short, problem.long
+                            ));
                         }
                         let baseline = i64::from(tracked_first.is_none());
                         let best = best_score.unwrap_or(0).max(score);
@@ -1057,14 +1152,6 @@ fn stable_id(value: &str) -> i64 {
     (hash & 0x7fff_ffff_ffff_ffff) as i64
 }
 
-/// Stable synthetic problem id for standings/v1 tasks.
-///
-/// Kept identical to the historical v1 import key (`contest:task_id`, where
-/// v1 `task_id` was `contest:short`) so existing imported rows keep matching.
-fn standings_prob_id(contest_id: i64, short: &str) -> i64 {
-    stable_id(&format!("{contest_id}:{contest_id}:{short}")) % 1_000_000_000
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct DailyActivity {
     pub date: NaiveDate,
@@ -1083,6 +1170,16 @@ pub struct StreakSummary {
     /// Solved tasks that have a trustworthy date/time and feed the heatmap.
     pub tracked_solved: i64,
     pub last_active: Option<NaiveDate>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SolvedOnDay {
+    pub contest_id: i64,
+    pub prob_id: i64,
+    pub first_ac_at: String,
+    pub best_score: Option<i64>,
+    pub attempts: i64,
+    pub source: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1319,6 +1416,15 @@ mod tests {
             .expect("failed day");
         assert_eq!(failed_day.solved, 0);
         assert_eq!(failed_day.attempts, 1);
+        let solved = db
+            .solved_on_day(account, NaiveDate::from_ymd_opt(2026, 12, 1).expect("day"))
+            .expect("solved on day");
+        assert_eq!(solved.len(), 1);
+        assert!(
+            db.solved_on_day(account, NaiveDate::from_ymd_opt(2026, 12, 3).expect("day"))
+                .expect("failed on day")
+                .is_empty()
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1356,7 +1462,8 @@ mod tests {
         .expect("payload");
         assert_eq!(
             db.observe_standings(account, &first, "Иван", today)
-                .expect("observe"),
+                .expect("observe")
+                .len(),
             0
         );
         let streak = db.streak(account, today.date_naive()).expect("streak");
@@ -1376,12 +1483,14 @@ mod tests {
         .expect("payload");
         assert_eq!(
             db.observe_standings(account, &second, "Иван", today)
-                .expect("observe"),
+                .expect("observe")
+                .len(),
             1
         );
         assert_eq!(
             db.observe_standings(account, &second, "Иван", today)
-                .expect("observe again"),
+                .expect("observe again")
+                .len(),
             0
         );
         let streak = db.streak(account, today.date_naive()).expect("streak");
@@ -1431,7 +1540,8 @@ mod tests {
             .expect("date");
         assert_eq!(
             db.observe_standings(account, &payload, "Иван", now)
-                .expect("observe"),
+                .expect("observe")
+                .len(),
             0
         );
         let run = RunInfo {
