@@ -43,7 +43,7 @@ jobs:
       - name: Build CLI and daemon
         run: cargo build --locked --release -p tgen-cli -p tgen-daemon
 
-      - name: Prepare external binaries
+      - name: Prepare bundled CLI and daemon
         shell: bash
         run: |
           TARGET="$(rustc -vV | sed -n 's/^host: //p')"
@@ -53,11 +53,16 @@ jobs:
           cp "target/release/tgen-daemon${EXT}" "target/release/tgen-daemon-${TARGET}${EXT}"
 
       - name: Build GUI
-        run: cargo build --locked --release -p tgen-gui
+        working-directory: crates/tgen-gui/src-tauri
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: cargo build --locked --release
 
       - name: Bundle Tauri app
         working-directory: crates/tgen-gui/src-tauri
-        run: npx --yes @tauri-apps/cli@2 build
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: npx --yes @tauri-apps/cli@2 build --config tauri.bundle.conf.json
 
       - name: Upload bundle
         uses: actions/upload-artifact@v4

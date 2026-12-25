@@ -1,0 +1,8 @@
+{
+  "bundle": {
+    "externalBin": [
+      "../../../target/release/tgen",
+      "../../../target/release/tgen-daemon"
+    ]
+  }
+}

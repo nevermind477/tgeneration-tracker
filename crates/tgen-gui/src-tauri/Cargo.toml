@@ -1,11 +1,11 @@
 [package]
 name = "tgen-gui"
-version.workspace = true
-edition.workspace = true
-rust-version.workspace = true
-license.workspace = true
-repository.workspace = true
-authors.workspace = true
+version = "2.0.0-beta.3"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/nevermind477/tgeneration-tracker"
+authors = ["T-Generation Community"]
 description = "T-Generation Tracker desktop GUI"
 
 [lib]
@@ -24,3 +24,5 @@ tgen-core = { path = "../../tgen-core" }
 [package.metadata.dist]
 # The desktop app is bundled by Tauri, not cargo-dist.
 dist = false
+
+[workspace]

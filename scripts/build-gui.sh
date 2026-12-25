@@ -14,22 +14,12 @@ if [[ ! -d "${UI_DIR}/node_modules" ]]; then
 fi
 (cd "${UI_DIR}" && npm run build)
 
+export CARGO_TARGET_DIR="${REPO_DIR}/target"
+cd "${REPO_DIR}/crates/tgen-gui/src-tauri"
 if [[ "${PROFILE}" == "release" ]]; then
-  cargo build --locked --release -p tgen-cli -p tgen-daemon
-  TARGET="$(rustc -vV | sed -n 's/^host: //p')"
-  EXT=""
-  if [[ "${OS:-}" == "Windows_NT" ]]; then EXT=".exe"; fi
-  cp "${REPO_DIR}/target/release/tgen${EXT}" "${REPO_DIR}/target/release/tgen-${TARGET}${EXT}"
-  cp "${REPO_DIR}/target/release/tgen-daemon${EXT}" "${REPO_DIR}/target/release/tgen-daemon-${TARGET}${EXT}"
-  cargo build --locked --release -p tgen-gui
+  cargo build --locked --release
 else
-  TARGET="$(rustc -vV | sed -n 's/^host: //p')"
-  EXT=""
-  if [[ "${OS:-}" == "Windows_NT" ]]; then EXT=".exe"; fi
-  cargo build --locked -p tgen-cli -p tgen-daemon
-  cp "${REPO_DIR}/target/debug/tgen${EXT}" "${REPO_DIR}/target/debug/tgen-${TARGET}${EXT}"
-  cp "${REPO_DIR}/target/debug/tgen-daemon${EXT}" "${REPO_DIR}/target/debug/tgen-daemon-${TARGET}${EXT}"
-  cargo build --locked -p tgen-gui
+  cargo build --locked
 fi
 
 printf 'built %s\n' "${REPO_DIR}/target/${PROFILE}/tgen-gui"

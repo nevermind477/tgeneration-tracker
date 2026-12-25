@@ -1,5 +1,5 @@
 PackageIdentifier: Nevermind477.Tgen
-PackageVersion: 2.0.0-beta.2
+PackageVersion: 2.0.0-beta.3
 PackageLocale: ru-RU
 Publisher: T-Generation Community
 PublisherUrl: https://github.com/nevermind477
@@ -10,7 +10,7 @@ ShortDescription: T-Generation Tracker CLI and daemon
 Installers:
   - Architecture: x64
     InstallerType: zip
-    InstallerUrl: https://github.com/nevermind477/tgeneration-tracker/releases/download/v2.0.0-beta.2/tgen-cli-x86_64-pc-windows-msvc.zip
+    InstallerUrl: https://github.com/nevermind477/tgeneration-tracker/releases/download/v2.0.0-beta.3/tgen-cli-x86_64-pc-windows-msvc.zip
     InstallerSha256: REPLACE_WITH_SHA256
 ManifestType: singleton
 ManifestVersion: 1.6.0

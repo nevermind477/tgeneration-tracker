@@ -21,12 +21,12 @@ pkgver() {
 build() {
   cd "${srcdir}/tgeneration-tracker"
   (cd crates/tgen-gui/ui && npm ci && npm run build)
-  cargo build --locked --release -p tgen-gui
+  (cd crates/tgen-gui/src-tauri && CARGO_TARGET_DIR="${srcdir}/target" cargo build --locked --release)
 }
 
 package() {
   cd "${srcdir}/tgeneration-tracker"
-  install -Dm755 target/release/tgen-gui "${pkgdir}/usr/bin/tgen-gui"
+  install -Dm755 "${srcdir}/target/release/tgen-gui" "${pkgdir}/usr/bin/tgen-gui"
   install -Dm644 crates/tgen-gui/src-tauri/icons/128x128.png \
     "${pkgdir}/usr/share/icons/hicolor/128x128/apps/tgen-gui.png"
   install -Dm644 packaging/desktop/tgen-gui.desktop \

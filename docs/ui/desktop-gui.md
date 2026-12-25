@@ -36,8 +36,11 @@ Release binary:
 ```
 
 The UI is prebuilt into `crates/tgen-gui/ui/dist` and embedded into the Rust
-binary, so a plain `cargo build -p tgen-gui` works without Node. Rebuild the UI
-after changing Svelte sources:
+binary. The Tauri app lives in its own Cargo workspace under
+`crates/tgen-gui/src-tauri`, so the root workspace and cargo-dist do not pull
+in GTK/WebKit. Build it with `./scripts/build-gui.sh` (or
+`cargo build --manifest-path crates/tgen-gui/src-tauri/Cargo.toml`). Rebuild the
+UI after changing Svelte sources:
 
 ```bash
 cd crates/tgen-gui/ui
@@ -58,8 +61,13 @@ The first run downloads the Tauri CLI through `npx`.
 ## Bundle
 
 ```bash
+# CLI and daemon must be built into target/release and copied with the host triple:
+TARGET="$(rustc -vV | sed -n 's/^host: //p')"
+cargo build --locked --release -p tgen-cli -p tgen-daemon
+cp target/release/tgen "target/release/tgen-${TARGET}"
+cp target/release/tgen-daemon "target/release/tgen-daemon-${TARGET}"
 cd crates/tgen-gui/src-tauri
-npx @tauri-apps/cli@2 build
+CARGO_TARGET_DIR=../../../target npx @tauri-apps/cli@2 build --config tauri.bundle.conf.json
 ```
 
 Tauri creates the platform bundles (`.deb`, `.rpm`, AppImage, MSI, `.app`/DMG

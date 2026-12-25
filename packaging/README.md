@@ -51,7 +51,7 @@ cargo install --locked --path crates/tgen-cli
 
 ## GitHub Releases (dist)
 
-Релиз создаётся тегом `v2.0.0-beta.2` (или следующим SemVer).
+Релиз создаётся тегом `v2.0.0-beta.3` (или следующим SemVer).
 `dist` собирает архивы и installers:
 
 ```bash
