@@ -64,8 +64,8 @@ The first run downloads the Tauri CLI through `npx`.
 # CLI and daemon must be built into target/release and copied with the host triple:
 TARGET="$(rustc -vV | sed -n 's/^host: //p')"
 cargo build --locked --release -p tgen-cli -p tgen-daemon
-cp target/release/tgen "target/release/tgen-${TARGET}"
-cp target/release/tgen-daemon "target/release/tgen-daemon-${TARGET}"
+cp target/release/tgen "target/release/tgen-bundle-cli-${TARGET}"
+cp target/release/tgen-daemon "target/release/tgen-bundle-daemon-${TARGET}"
 cd crates/tgen-gui/src-tauri
 CARGO_TARGET_DIR=../../../target npx @tauri-apps/cli@2 build --config tauri.bundle.conf.json
 ```

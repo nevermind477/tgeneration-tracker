@@ -314,9 +314,12 @@ fn bundled_cli() -> Option<PathBuf> {
     let triple = target_triple();
     let extension = if cfg!(windows) { ".exe" } else { "" };
     let candidates = [
+        base.join(format!("tgen-bundle-cli-{triple}{extension}")),
+        base.join(format!("tgen-bundle-cli{extension}")),
         base.join(format!("tgen-{triple}{extension}")),
         base.join("tgen"),
-        base.join("bin").join(format!("tgen-{triple}{extension}")),
+        base.join("bin")
+            .join(format!("tgen-bundle-cli-{triple}{extension}")),
         base.join("bin").join("tgen"),
         base.join("../bin")
             .join(format!("tgen-{triple}{extension}")),

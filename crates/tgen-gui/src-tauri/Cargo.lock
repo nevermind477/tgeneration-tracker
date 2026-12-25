@@ -4525,7 +4525,7 @@ dependencies = [
 
 [[package]]
 name = "tgen-core"
-version = "2.0.0-beta.3"
+version = "2.0.0-beta.4"
 dependencies = [
  "chrono",
  "keyring",
@@ -4543,7 +4543,7 @@ dependencies = [
 
 [[package]]
 name = "tgen-gui"
-version = "2.0.0-beta.3"
+version = "2.0.0-beta.4"
 dependencies = [
  "serde",
  "serde_json",

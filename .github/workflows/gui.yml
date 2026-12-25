@@ -49,8 +49,8 @@ jobs:
           TARGET="$(rustc -vV | sed -n 's/^host: //p')"
           EXT=""
           if [[ "${OS:-}" == "Windows_NT" ]]; then EXT=".exe"; fi
-          cp "target/release/tgen${EXT}" "target/release/tgen-${TARGET}${EXT}"
-          cp "target/release/tgen-daemon${EXT}" "target/release/tgen-daemon-${TARGET}${EXT}"
+          cp "target/release/tgen${EXT}" "target/release/tgen-bundle-cli-${TARGET}${EXT}"
+          cp "target/release/tgen-daemon${EXT}" "target/release/tgen-bundle-daemon-${TARGET}${EXT}"
 
       - name: Build GUI
         working-directory: crates/tgen-gui/src-tauri
