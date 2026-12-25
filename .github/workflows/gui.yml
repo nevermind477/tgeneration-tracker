@@ -30,7 +30,9 @@ jobs:
         if: matrix.os == 'ubuntu-24.04'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev patchelf
+          sudo apt-get install -y build-essential curl wget file libwebkit2gtk-4.1-dev \
+            libgtk-3-dev libxdo-dev libssl-dev libayatana-appindicator3-dev \
+            librsvg2-dev patchelf rpm
 
       - name: Build Svelte UI
         working-directory: crates/tgen-gui/ui
@@ -38,8 +40,8 @@ jobs:
           npm ci
           npm run build
 
-      - name: Build CLI, daemon and GUI
-        run: cargo build --locked --release -p tgen-cli -p tgen-daemon -p tgen-gui
+      - name: Build CLI and daemon
+        run: cargo build --locked --release -p tgen-cli -p tgen-daemon
 
       - name: Prepare external binaries
         shell: bash
@@ -49,6 +51,9 @@ jobs:
           if [[ "${OS:-}" == "Windows_NT" ]]; then EXT=".exe"; fi
           cp "target/release/tgen${EXT}" "target/release/tgen-${TARGET}${EXT}"
           cp "target/release/tgen-daemon${EXT}" "target/release/tgen-daemon-${TARGET}${EXT}"
+
+      - name: Build GUI
+        run: cargo build --locked --release -p tgen-gui
 
       - name: Bundle Tauri app
         working-directory: crates/tgen-gui/src-tauri
