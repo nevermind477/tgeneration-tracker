@@ -1,5 +1,12 @@
 # T-Generation Tracker v2
 
+> [!IMPORTANT]
+> **Проект закрыт и больше не поддерживается.**
+> Почти весь функционал перенесён на сайт T-Generation (algocourses.ru), поэтому отдельная утилита больше не нужна. Репозиторий переведён в архив; установка, обновление и поддержка прекращены.
+>
+> **Project closed / archived.** Most functionality now lives on the T-Generation website, so this standalone tracker is no longer needed.
+
+
 Rust-трекер для **Omarchy 4 / Quickshell**: место и баллы в параллели,
 дедлайны, история посылок, streak и activity heatmap по данным
 [algocourses.ru](https://algocourses.ru) и ejudge.
