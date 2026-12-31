@@ -1,5 +1,12 @@
 # T-Generation Tracker
 
+> [!IMPORTANT]
+> **Проект закрыт и больше не поддерживается.**
+> Почти весь функционал перенесён на сайт T-Generation (algocourses.ru), поэтому отдельная утилита больше не нужна. Репозиторий переведён в архив; установка, обновление и поддержка прекращены.
+>
+> **Project closed / archived.** Most functionality now lives on the T-Generation website, so this standalone tracker is no longer needed.
+
+
 Плагин для **Omarchy 4 / Quickshell (Qt 6 / QML)** (`aarch64` и `x86_64`), добавляющий в верхнюю панель трекер результатов, рейтинга, задач, Win Streak и GitHub-style Activity Heatmap по открытым данным [algocourses.ru](https://algocourses.ru).
 
 **ID плагина:** `community.tgeneration-tracker`
